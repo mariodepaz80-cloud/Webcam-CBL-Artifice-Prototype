@@ -39,10 +39,15 @@ video {
   line-height: 0.9;
   text-align: center;
   white-space: nowrap;
+  paint-order: stroke fill;
+  -webkit-text-stroke-color: currentColor;
   pointer-events: none;
-  mix-blend-mode: difference;
   text-shadow: 0 2px 18px rgba(0, 0, 0, 0.55);
-  transition: font-family 180ms ease, transform 180ms ease, top 100ms linear, left 100ms linear;
+  transition: color 180ms ease, font-family 180ms ease, font-weight 100ms linear, font-style 180ms ease, letter-spacing 100ms linear, -webkit-text-stroke-width 100ms linear, transform 100ms linear, top 100ms linear, left 100ms linear;
+}
+
+#face-text[hidden] {
+  display: none;
 }
 
 #vibe-readout {

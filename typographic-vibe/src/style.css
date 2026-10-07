@@ -1,0 +1,35 @@
+body {
+  margin: 0;
+  padding: 0;
+  background-color: #111;
+  color: white;
+  font-family: sans-serif;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  height: 100vh;
+}
+
+#container {
+  position: relative;
+}
+
+video {
+  border-radius: 12px;
+  transform: scaleX(-1); /* Mirrors the webcam so it acts like a mirror */
+  width: 640px;
+  height: 480px;
+  object-fit: cover;
+  background-color: #222;
+}
+
+#vibe-readout {
+  position: absolute;
+  bottom: 20px;
+  left: 20px;
+  background: rgba(0, 0, 0, 0.7);
+  padding: 10px 15px;
+  border-radius: 8px;
+  font-size: 1.2rem;
+  letter-spacing: 0.5px;
+}
