@@ -3,20 +3,54 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Typographic Vibe Tracker</title>
-    <!-- Updated path to point inside the src folder -->
-    <link rel="stylesheet" href="/src/style.css">
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Bungee&family=Climate+Crisis&family=DM+Serif+Display&family=IM+Fell+English:ital@0;1&family=Monoton&family=Rubik+Glitch&family=Special+Elite&family=Space+Grotesk:wght@300..700&display=swap" rel="stylesheet">
+    <meta name="theme-color" content="#10100f" />
+    <title>Feeling in Type — Live Expression Study</title>
+    <link rel="stylesheet" href="/src/style.css" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Bungee&family=Climate+Crisis&family=DM+Serif+Display&family=IM+Fell+English:ital@0;1&family=Rubik+Glitch&family=Space+Grotesk:wght@300..700&display=swap" rel="stylesheet" />
   </head>
   <body>
-    <div id="container">
-      <video id="webcam" autoplay playsinline></video>
-      <div id="face-text" aria-hidden="true">CALM</div>
-      <div id="vibe-readout">Waiting for camera...</div>
-    </div>
-    <!-- Updated path to point inside the src folder -->
+    <main class="app-shell">
+      <header class="page-heading">
+        <div>
+          <p class="eyebrow">A live expression study</p>
+          <h1>Feeling in <span>Type</span></h1>
+        </div>
+        <p class="heading-note">Two people. Twenty words each. About 30 seconds to shape the type.</p>
+      </header>
+
+      <section id="container" aria-label="Live webcam and expression typography">
+        <video id="webcam" autoplay playsinline muted></video>
+        <div id="participant-one" class="face-text" aria-live="polite" aria-label="Person one sentence" hidden>
+          <span class="participant-label">PERSON 1 · CALM</span>
+          <div class="sentence-words"></div>
+        </div>
+        <div id="participant-two" class="face-text" aria-live="polite" aria-label="Person two sentence" hidden>
+          <span class="participant-label">PERSON 2 · CALM</span>
+          <div class="sentence-words"></div>
+        </div>
+        <div id="vibe-readout">Loading face and hand tracking…</div>
+        <div class="camera-mark">LIVE STUDY <span>·</span> LOCAL CAMERA</div>
+      </section>
+
+      <section class="controls" aria-label="Sentence controls">
+        <label class="model-control" for="model-name">
+          <span>LOCAL MODEL</span>
+          <input id="model-name" type="text" value="llama3.2" autocomplete="off" spellcheck="false" />
+        </label>
+        <div class="action-buttons">
+          <button id="write-button" class="primary-button" type="button" disabled>Start writing <span aria-hidden="true">↗</span></button>
+          <button id="pause-button" class="secondary-button" type="button" disabled>Pause</button>
+          <button id="clear-button" class="secondary-button" type="button">Clear</button>
+        </div>
+      </section>
+
+      <footer class="footnote">
+        <span id="llm-status" role="status">Checking local Ollama model…</span>
+        <span>Expression is an impression, not a diagnosis. Words are generated locally.</span>
+      </footer>
+    </main>
     <script type="module" src="/src/main.js"></script>
   </body>
 </html>

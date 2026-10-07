@@ -2,25 +2,51 @@ import { FaceLandmarker, GestureRecognizer, FilesetResolver } from "@mediapipe/t
 
 const video = document.getElementById("webcam");
 const vibeReadout = document.getElementById("vibe-readout");
-const faceText = document.getElementById("face-text");
+const llmStatus = document.getElementById("llm-status");
+const modelInput = document.getElementById("model-name");
+const writeButton = document.getElementById("write-button");
+const pauseButton = document.getElementById("pause-button");
+const clearButton = document.getElementById("clear-button");
+
+const MAX_WORDS = 20;
+const WORD_INTERVAL_MS = 1500;
+const emotionStyles = {
+  CALM: { family: "'DM Serif Display', serif", style: "italic", color: "#8bdcff" },
+  JOY: { family: "'Bungee', sans-serif", style: "normal", color: "#ffe36e" },
+  FOCUS: { family: "'Climate Crisis', sans-serif", style: "normal" },
+  WOW: { family: "'Rubik Glitch', sans-serif", style: "normal", color: "#ff78a8" },
+  SAD: { family: "'IM Fell English', serif", style: "italic" }
+};
+
+const participants = Array.from(document.querySelectorAll(".face-text")).map((element, index) => ({
+  index,
+  element,
+  wordsElement: element.querySelector(".sentence-words"),
+  hasFace: false,
+  hasHand: false,
+  emotion: "CALM",
+  intensity: 0,
+  openness: 0.45,
+  landmarks: null,
+  trackCenter: null,
+  writing: false,
+  completed: false,
+  wordQueue: [],
+  wordCount: 0,
+  timer: undefined,
+  controller: undefined,
+  generationId: 0,
+  generationDone: false,
+  error: undefined
+}));
 
 let faceLandmarker;
 let gestureRecognizer;
 let lastVideoTime = -1;
-
-const emotionColors = {
-  CALM: "#8bdcff",
-  JOY: "#ffe36e",
-  WOW: "#ff78a8"
-};
-
-const emotionStyles = {
-  CALM: { family: "'DM Serif Display'", style: "italic", color: emotionColors.CALM },
-  JOY: { family: "'Bungee'", style: "normal", color: emotionColors.JOY },
-  FOCUS: { family: "'Climate Crisis'", style: "normal" },
-  WOW: { family: "'Rubik Glitch'", style: "normal", color: emotionColors.WOW },
-  SAD: { family: "'IM Fell English'", style: "italic" }
-};
+let modelsReady = false;
+let isPaused = false;
+let isStarting = false;
+let selectedModel;
 
 function categoryScore(categories, name) {
   return categories.find((category) => category.categoryName === name)?.score ?? 0;
@@ -53,167 +79,592 @@ function handOpenness(landmarks) {
   const fingertipDistances = [8, 12, 16, 20].map((index) =>
     Math.hypot(landmarks[index].x - palm.x, landmarks[index].y - palm.y) / palmLength
   );
-  const averageSpread = fingertipDistances.reduce((sum, distance) => sum + distance, 0) / fingertipDistances.length;
+  const averageSpread = fingertipDistances.reduce((sum, distance) => sum + distance, 0) /
+    fingertipDistances.length;
 
   return Math.max(0, Math.min(1, (averageSpread - 0.45) / 0.4));
 }
 
-function updateFontStyle(element, style, openness) {
-  element.style.fontFamily = style.family;
-  element.style.fontStyle = style.style ?? "normal";
-  element.style.fontWeight = Math.round(100 + openness * 800);
-  element.style.webkitTextStrokeWidth = `${openness * 6}px`;
-  element.style.letterSpacing = `${-0.08 + openness * 0.2}em`;
+function detectEmotion(categories = []) {
+  const smile = (
+    categoryScore(categories, "mouthSmileLeft") +
+    categoryScore(categories, "mouthSmileRight")
+  ) / 2;
+  const browFurrow = (
+    categoryScore(categories, "browDownLeft") +
+    categoryScore(categories, "browDownRight")
+  ) / 2;
+  const mouthFrown = (
+    categoryScore(categories, "mouthFrownLeft") +
+    categoryScore(categories, "mouthFrownRight")
+  ) / 2;
+  const sadFrown = Math.max(mouthFrown, categoryScore(categories, "browInnerUp") * 0.8);
+  const surprise = (
+    categoryScore(categories, "eyeWideLeft") +
+    categoryScore(categories, "eyeWideRight") +
+    categoryScore(categories, "jawOpen")
+  ) / 3;
+
+  if (smile > 0.3 && smile >= browFurrow && smile >= surprise) {
+    return { emotion: "JOY", intensity: smile };
+  }
+  if (sadFrown > 0.2 && sadFrown >= browFurrow && sadFrown >= surprise) {
+    return { emotion: "SAD", intensity: sadFrown };
+  }
+  if (browFurrow > 0.25 && browFurrow >= surprise) {
+    return { emotion: "FOCUS", intensity: browFurrow };
+  }
+  if (surprise > 0.25) return { emotion: "WOW", intensity: surprise };
+  return { emotion: "CALM", intensity: 0 };
 }
 
-function positionText(element, landmarks) {
-  if (landmarks?.length) {
-    const xs = landmarks.map((point) => point.x);
-    const ys = landmarks.map((point) => point.y);
-    const left = Math.min(...xs);
-    const right = Math.max(...xs);
-    const top = Math.min(...ys);
-    const bottom = Math.max(...ys);
-    element.style.left = `${(1 - (left + right) / 2) * 100}%`;
-    element.style.top = `${((top + bottom) / 2) * 100}%`;
+function emotionColor(emotion, intensity) {
+  if (emotion === "FOCUS") {
+    const vividness = Math.max(0, Math.min(1, (intensity - 0.25) / 0.55));
+    const start = [255, 179, 173];
+    const end = [213, 0, 0];
+    const channels = start.map((channel, index) =>
+      Math.round(channel + (end[index] - channel) * vividness)
+    );
+    return `rgb(${channels.join(", ")})`;
+  }
+
+  if (emotion === "SAD") {
+    const darkness = Math.max(0, Math.min(1, (intensity - 0.18) / 0.62));
+    const lightness = Math.round(220 - darkness * 145);
+    return `rgb(${lightness}, ${lightness}, ${lightness + 4})`;
+  }
+
+  return emotionStyles[emotion].color;
+}
+
+function faceCenter(landmarks) {
+  const xs = landmarks.map((point) => point.x);
+  const ys = landmarks.map((point) => point.y);
+  return {
+    x: 1 - (Math.min(...xs) + Math.max(...xs)) / 2,
+    y: (Math.min(...ys) + Math.max(...ys)) / 2
+  };
+}
+
+function updateParticipantTypography(participant) {
+  const { element, openness, emotion, intensity, landmarks } = participant;
+  const center = faceCenter(landmarks);
+  element.style.left = `${center.x * 100}%`;
+  element.style.top = `${center.y * 100}%`;
+  element.style.fontWeight = Math.round(100 + openness * 800);
+  element.style.webkitTextStrokeWidth = `${openness * 2.5}px`;
+  element.style.letterSpacing = `${-0.04 + openness * 0.12}em`;
+  element.style.transform =
+    `translate(-50%, -50%) scale(${(0.8 + intensity * 0.55) * (0.68 + openness * 0.82)})`;
+
+  const label = element.querySelector(".participant-label");
+  label.textContent = `PERSON ${participant.index + 1} · ${emotion}`;
+}
+
+function countActiveWriters() {
+  return participants.filter((participant) => participant.writing).length;
+}
+
+function countDetectedFaces() {
+  return participants.filter((participant) => participant.hasFace).length;
+}
+
+function updateControls() {
+  const canStart = participants.some((participant) =>
+    participant.hasFace && !participant.writing && !participant.completed
+  );
+  writeButton.disabled = !modelsReady || !canStart || isPaused || isStarting;
+  pauseButton.disabled = countActiveWriters() === 0;
+  pauseButton.textContent = isPaused ? "Resume" : "Pause";
+}
+
+function updateStatus(message, ready = false) {
+  llmStatus.textContent = message;
+  llmStatus.classList.toggle("is-ready", ready);
+  llmStatus.classList.toggle("is-error", !ready);
+}
+
+function updateLiveReadout() {
+  const present = participants.filter((participant) => participant.hasFace);
+  if (!present.length) {
+    vibeReadout.textContent = "No faces detected · invite up to two people into the frame";
+    return;
+  }
+
+  vibeReadout.textContent = present.map((participant) => {
+    const hand = participant.hasHand
+      ? `hand ${Math.round(participant.openness * 100)}%`
+      : "show a hand to shape the type";
+    return `Person ${participant.index + 1}: ${participant.emotion} · ${hand}`;
+  }).join("  |  ");
+}
+
+function updateSessionStatus() {
+  const active = countActiveWriters();
+  if (isPaused && active) {
+    updateStatus("Paused · both sentences are saved");
+    return;
+  }
+  if (active) {
+    updateStatus(`Writing slowly · ${active} sentence${active === 1 ? "" : "s"} · ~30 seconds each`, true);
+    return;
+  }
+
+  const completed = participants.filter((participant) => participant.completed).length;
+  const failed = participants.find((participant) => participant.error);
+  if (failed) {
+    updateStatus(`Person ${failed.index + 1}: ${failed.error}`);
+    return;
+  }
+  if (completed) {
+    const completion = completed === participants.length
+      ? "2 sentences complete · 20 words each"
+      : `Person ${participants.find((participant) => participant.completed).index + 1} complete · 20 words`;
+    updateStatus(completion, true);
   }
 }
 
-function focusColor(intensity) {
-  const vividness = Math.max(0, Math.min(1, (intensity - 0.25) / 0.55));
-  const start = [255, 179, 173];
-  const end = [213, 0, 0];
-  const channels = start.map((channel, index) =>
-    Math.round(channel + (end[index] - channel) * vividness)
+async function checkOllama() {
+  const model = modelInput.value.trim();
+  if (!model) {
+    updateStatus("Enter a local model name");
+    return false;
+  }
+
+  try {
+    const response = await fetch("/api/ollama/api/tags");
+    if (!response.ok) throw new Error(`Ollama returned ${response.status}`);
+
+    const { models = [] } = await response.json();
+    const installedModel = models.find((entry) =>
+      entry.name === model || entry.name.startsWith(`${model}:`)
+    );
+    if (!installedModel) {
+      selectedModel = undefined;
+      updateStatus(`Model missing — run: ollama pull ${model}`);
+      return false;
+    }
+
+    selectedModel = installedModel.name;
+    updateStatus(`Local model ready · ${selectedModel}`, true);
+    return true;
+  } catch (error) {
+    updateStatus("Ollama not reachable · start Ollama to write");
+    console.error("Could not connect to the local Ollama service:", error);
+    return false;
+  }
+}
+
+function buildPrompt(participant) {
+  return [
+    "You are helping create a live, poetic typography artwork.",
+    "The camera estimates visible facial expression only; do not claim to know a person's true feelings.",
+    `Person ${participant.index + 1} currently has a ${participant.emotion.toLowerCase()} visible-expression impression with signal strength ${participant.intensity.toFixed(2)}.`,
+    "Write exactly 20 unique English words as one natural, vivid, first-person sentence inspired by this impression.",
+    "Avoid repeating words or phrases. Use varied, concrete language.",
+    "Output only the sentence, with no label, quotation marks, numbers, explanation, or markdown."
+  ].join(" ");
+}
+
+function queueStreamedWords(participant, sessionId, text) {
+  for (const token of text.split(/\s+/u)) {
+    const word = token.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}'’-]+$/gu, "");
+    if (!word || participant.wordCount + participant.wordQueue.length >= MAX_WORDS) continue;
+    participant.wordQueue.push(word);
+  }
+  scheduleNextWord(participant, sessionId);
+}
+
+function appendWord(participant, word) {
+  const style = emotionStyles[participant.emotion];
+  const span = document.createElement("span");
+  span.className = "typed-word";
+  span.dataset.emotion = participant.emotion;
+  span.textContent = word;
+  span.style.fontFamily = style.family;
+  span.style.fontStyle = style.style;
+  span.style.color = emotionColor(participant.emotion, participant.intensity);
+  participant.wordsElement.append(span, document.createTextNode(" "));
+  participant.wordCount += 1;
+}
+
+function scheduleNextWord(participant, sessionId) {
+  if (participant.timer || isPaused || !participant.writing ||
+      participant.generationId !== sessionId || !participant.wordQueue.length) return;
+
+  participant.timer = setTimeout(() => {
+    participant.timer = undefined;
+    if (isPaused || !participant.writing || participant.generationId !== sessionId) return;
+
+    appendWord(participant, participant.wordQueue.shift());
+    if (participant.wordCount >= MAX_WORDS) {
+      const lastWord = participant.wordsElement.querySelector(".typed-word:last-of-type");
+      if (lastWord && !/[.!?]$/u.test(lastWord.textContent)) {
+        lastWord.textContent += ".";
+      }
+      participant.writing = false;
+      participant.completed = true;
+      participant.controller?.abort();
+      participant.controller = undefined;
+      updateControls();
+      updateSessionStatus();
+      return;
+    }
+
+    if (participant.generationDone && !participant.wordQueue.length) {
+      participant.writing = false;
+      updateControls();
+      updateSessionStatus();
+      return;
+    }
+
+    scheduleNextWord(participant, sessionId);
+  }, WORD_INTERVAL_MS);
+}
+
+async function generateSentence(participant, sessionId) {
+  const controller = new AbortController();
+  participant.controller = controller;
+  try {
+    const response = await fetch("/api/ollama/api/generate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      signal: controller.signal,
+      body: JSON.stringify({
+        model: selectedModel ?? modelInput.value.trim(),
+        prompt: buildPrompt(participant),
+        stream: true,
+        options: {
+          num_predict: 96,
+          repeat_penalty: 1.2,
+          repeat_last_n: 64,
+          temperature: 0.8
+        }
+      })
+    });
+
+    if (!response.ok) {
+      throw new Error(`Ollama returned ${response.status}: ${await response.text()}`);
+    }
+    if (!response.body) throw new Error("Ollama did not return a readable text stream.");
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    let pendingText = "";
+
+    function readLine(line) {
+      if (!line.trim()) return;
+      const payload = JSON.parse(line);
+      if (payload.error) throw new Error(payload.error);
+      if (typeof payload.response !== "string") return;
+      pendingText += payload.response;
+      const parts = pendingText.split(/\s+/u);
+      pendingText = parts.pop() ?? "";
+      queueStreamedWords(participant, sessionId, parts.join(" "));
+    }
+
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        buffer += decoder.decode(value ?? new Uint8Array(), { stream: !done });
+        const lines = buffer.split("\n");
+        buffer = lines.pop() ?? "";
+        for (const line of lines) readLine(line);
+        if (done) break;
+        if (participant.generationId !== sessionId) {
+          await reader.cancel();
+          return;
+        }
+      }
+
+      if (buffer.trim()) readLine(buffer);
+      if (pendingText.trim()) queueStreamedWords(participant, sessionId, pendingText.trim());
+      if (participant.wordQueue.length + participant.wordCount < MAX_WORDS &&
+          participant.generationId === sessionId && !participant.error) {
+        participant.error = "The model returned fewer than 20 words. Clear and try again.";
+        console.error(participant.error);
+      }
+    } finally {
+      reader.releaseLock();
+    }
+  } catch (error) {
+    if (error.name !== "AbortError" && participant.generationId === sessionId) {
+      participant.error = error.message || "Text generation failed";
+      updateStatus(`Person ${participant.index + 1}: ${participant.error}`);
+      console.error(`Sentence generation failed for person ${participant.index + 1}:`, error);
+      participant.generationDone = true;
+      if (!participant.wordQueue.length) {
+        participant.writing = false;
+        if (participant.timer) clearTimeout(participant.timer);
+        participant.timer = undefined;
+      } else {
+        scheduleNextWord(participant, sessionId);
+      }
+      updateControls();
+    }
+  } finally {
+    if (participant.generationId === sessionId) participant.generationDone = true;
+    if (participant.controller === controller) participant.controller = undefined;
+    if (participant.generationId === sessionId && !participant.wordQueue.length &&
+        participant.wordCount < MAX_WORDS) {
+      participant.writing = false;
+      updateControls();
+      updateSessionStatus();
+    }
+  }
+}
+
+async function startWriting() {
+  const targets = participants.filter((participant) =>
+    participant.hasFace && !participant.writing && !participant.completed
   );
-  return `rgb(${channels.join(", ")})`;
+  if (!modelsReady || !targets.length || isPaused || isStarting) return;
+  isStarting = true;
+  updateControls();
+  try {
+    if (!await checkOllama()) return;
+
+    for (const participant of targets) {
+      participant.generationId += 1;
+      participant.wordQueue = [];
+      participant.wordCount = 0;
+      participant.generationDone = false;
+      participant.error = undefined;
+      participant.completed = false;
+      participant.writing = true;
+      void generateSentence(participant, participant.generationId);
+    }
+    updateSessionStatus();
+  } finally {
+    isStarting = false;
+    updateControls();
+  }
 }
 
-function sadColor(intensity) {
-  const darkness = Math.max(0, Math.min(1, (intensity - 0.18) / 0.62));
-  const lightness = Math.round(220 - darkness * 145);
-  return `rgb(${lightness}, ${lightness}, ${lightness + 4})`;
+function togglePause() {
+  isPaused = !isPaused;
+  if (isPaused) {
+    for (const participant of participants) {
+      if (participant.timer) clearTimeout(participant.timer);
+      participant.timer = undefined;
+    }
+  } else {
+    for (const participant of participants) {
+      scheduleNextWord(participant, participant.generationId);
+    }
+  }
+  updateControls();
+  updateSessionStatus();
 }
 
-// 1. Initialize Both MediaPipe AI Models
+function clearSentences() {
+  isPaused = false;
+  for (const participant of participants) {
+    participant.generationId += 1;
+    participant.controller?.abort();
+    if (participant.timer) clearTimeout(participant.timer);
+    participant.wordsElement.replaceChildren();
+    participant.wordQueue = [];
+    participant.wordCount = 0;
+    participant.generationDone = false;
+    participant.writing = false;
+    participant.completed = false;
+    participant.error = undefined;
+    participant.element.hidden = !participant.hasFace;
+  }
+  updateStatus("Sentences cleared");
+  updateControls();
+}
+
+function matchHandsToFaces(gestureResults, faces) {
+  const hands = (gestureResults.landmarks ?? []).map((landmarks, index) => ({
+    landmarks,
+    gesture: gestureResults.gestures?.[index]?.[0]?.categoryName,
+    center: { x: 1 - landmarks[9].x, y: landmarks[9].y }
+  }));
+  const availableFaces = new Set(faces.map((face) => face.participant));
+
+  for (const hand of hands) {
+    let closestFace;
+    let closestDistance = Infinity;
+    for (const face of faces) {
+      if (!availableFaces.has(face.participant)) continue;
+      const distance = Math.hypot(
+        hand.center.x - face.center.x,
+        hand.center.y - face.center.y
+      );
+      if (distance < closestDistance) {
+        closestFace = face;
+        closestDistance = distance;
+      }
+    }
+    if (closestFace) {
+      closestFace.participant.hand = hand;
+      availableFaces.delete(closestFace.participant);
+    }
+  }
+}
+
+function assignFaceParticipants(faces) {
+  const availableParticipants = new Set(participants);
+  const availableFaces = new Set(faces);
+
+  if (faces.length === 2 && participants.every((participant) => participant.trackCenter)) {
+    const [first, second] = faces;
+    const [leftParticipant, rightParticipant] = participants;
+    const directDistance =
+      Math.hypot(first.center.x - leftParticipant.trackCenter.x, first.center.y - leftParticipant.trackCenter.y) +
+      Math.hypot(second.center.x - rightParticipant.trackCenter.x, second.center.y - rightParticipant.trackCenter.y);
+    const crossedDistance =
+      Math.hypot(first.center.x - rightParticipant.trackCenter.x, first.center.y - rightParticipant.trackCenter.y) +
+      Math.hypot(second.center.x - leftParticipant.trackCenter.x, second.center.y - leftParticipant.trackCenter.y);
+    if (crossedDistance < directDistance) {
+      first.participant = rightParticipant;
+      second.participant = leftParticipant;
+    } else {
+      first.participant = leftParticipant;
+      second.participant = rightParticipant;
+    }
+    return;
+  }
+
+  for (const participant of participants.filter((entry) => entry.trackCenter)) {
+    let closestFace;
+    let closestDistance = Infinity;
+    for (const face of availableFaces) {
+      const distance = Math.hypot(
+        face.center.x - participant.trackCenter.x,
+        face.center.y - participant.trackCenter.y
+      );
+      if (distance < closestDistance) {
+        closestFace = face;
+        closestDistance = distance;
+      }
+    }
+    if (closestFace) {
+      closestFace.participant = participant;
+      availableFaces.delete(closestFace);
+      availableParticipants.delete(participant);
+    }
+  }
+
+  const remainingFaces = [...availableFaces].sort((left, right) => left.center.x - right.center.x);
+  const remainingParticipants = [...availableParticipants].sort((left, right) => left.index - right.index);
+  remainingFaces.forEach((face, index) => {
+    face.participant = remainingParticipants[index];
+  });
+}
+
 async function setupAI() {
-  vibeReadout.innerText = "Loading Multimodal AI Models...";
-  const vision = await FilesetResolver.forVisionTasks(
-    "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.3/wasm"
-  );
-  
-  // Load Facial Expression Tracker
-  faceLandmarker = await FaceLandmarker.createFromOptions(vision, {
-    baseOptions: {
-      modelAssetPath: "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task",
-      delegate: "GPU"
-    },
-    outputFaceBlendshapes: true,
-    runningMode: "VIDEO",
-    numFaces: 1
-  });
+  vibeReadout.textContent = "Loading face and hand tracking…";
+  updateStatus("Checking local Ollama model…");
+  try {
+    const vision = await FilesetResolver.forVisionTasks(
+      "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.3/wasm"
+    );
 
-  // Load Hand Gesture Tracker
-  gestureRecognizer = await GestureRecognizer.createFromOptions(vision, {
-    baseOptions: {
-      modelAssetPath: "https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task",
-      delegate: "GPU"
-    },
-    runningMode: "VIDEO"
-  });
-  
-  startCamera();
+    faceLandmarker = await FaceLandmarker.createFromOptions(vision, {
+      baseOptions: {
+        modelAssetPath: "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task",
+        delegate: "GPU"
+      },
+      outputFaceBlendshapes: true,
+      runningMode: "VIDEO",
+      numFaces: 2
+    });
+
+    gestureRecognizer = await GestureRecognizer.createFromOptions(vision, {
+      baseOptions: {
+        modelAssetPath: "https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task",
+        delegate: "GPU"
+      },
+      runningMode: "VIDEO",
+      numHands: 2
+    });
+
+    modelsReady = true;
+    updateControls();
+    await checkOllama();
+    await startCamera();
+  } catch (error) {
+    vibeReadout.textContent = `Tracking setup failed: ${error.message}`;
+    console.error("Could not initialize face and hand tracking:", error);
+  }
 }
 
-// 2. Turn on the Webcam
-function startCamera() {
-  navigator.mediaDevices.getUserMedia({ video: true })
-    .then((stream) => {
-      video.srcObject = stream;
-      video.addEventListener("loadeddata", predictWebcam);
-    })
-    .catch((err) => console.error("Camera error:", err));
+async function startCamera() {
+  vibeReadout.textContent = "Requesting camera access…";
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ video: true });
+    video.srcObject = stream;
+    video.addEventListener("loadeddata", predictWebcam, { once: true });
+  } catch (error) {
+    vibeReadout.textContent = `Camera unavailable: ${error.message}`;
+    console.error("Could not start the webcam:", error);
+  }
 }
 
-// 3. Continuous Tracking Loop (Faces + Hands)
-async function predictWebcam() {
+function predictWebcam() {
   if (video.currentTime !== lastVideoTime) {
     lastVideoTime = video.currentTime;
     const nowInMs = performance.now();
-    
-    // Extract data from both models
     const faceResults = faceLandmarker.detectForVideo(video, nowInMs);
     const gestureResults = gestureRecognizer.recognizeForVideo(video, nowInMs);
-    
-    let currentEmotion = "CALM";
-    let intensity = 0;
-    const handLandmarks = gestureResults.landmarks?.[0] ?? null;
-    const recognizedGesture = gestureResults.gestures?.[0]?.[0]?.categoryName;
-    let openness = handOpenness(handLandmarks);
-    const closedFist = handLandmarks && isClosedFist(handLandmarks);
-    if (closedFist || recognizedGesture === "Closed_Fist") openness = 0;
+    const faces = faceResults.faceLandmarks.map((landmarks, index) => ({
+      landmarks,
+      blendshapes: faceResults.faceBlendshapes[index]?.categories ?? [],
+      center: faceCenter(landmarks)
+    }));
+    assignFaceParticipants(faces);
 
-    // Process Facial Expressions (AUs)
-    if (faceResults.faceBlendshapes.length > 0) {
-      const blendshapes = faceResults.faceBlendshapes[0].categories;
-      
-      // AU12: Smile
-      const smile = (categoryScore(blendshapes, "mouthSmileLeft") + categoryScore(blendshapes, "mouthSmileRight")) / 2;
-      
-      // AU4: Brow Lowerer (Combining left and right for higher sensitivity)
-      const browFurrow = (categoryScore(blendshapes, "browDownLeft") +
-              categoryScore(blendshapes, "browDownRight")) / 2;
-      const mouthFrown = (categoryScore(blendshapes, "mouthFrownLeft") +
-        categoryScore(blendshapes, "mouthFrownRight")) / 2;
-      const sadFrown = Math.max(mouthFrown, categoryScore(blendshapes, "browInnerUp") * 0.8);
-      const surprise = (categoryScore(blendshapes, "eyeWideLeft") +
-            categoryScore(blendshapes, "eyeWideRight") +
-            categoryScore(blendshapes, "jawOpen")) / 3;
-      
-      // Lowered the threshold to 0.25 to make the brow easier to trigger
-      if (smile > 0.3 && smile >= browFurrow && smile >= surprise) {
-        currentEmotion = "JOY";
-        intensity = smile;
-      } else if (sadFrown > 0.2 && sadFrown >= browFurrow && sadFrown >= surprise) {
-        currentEmotion = "SAD";
-        intensity = sadFrown;
-      } else if (browFurrow > 0.25 && browFurrow >= surprise) {
-        currentEmotion = "FOCUS";
-        intensity = browFurrow;
-      } else if (surprise > 0.25) {
-        currentEmotion = "WOW";
-        intensity = surprise;
+    faces.forEach((face) => {
+      face.participant.hasFace = true;
+      face.participant.landmarks = face.landmarks;
+      face.participant.trackCenter = face.center;
+      Object.assign(face.participant, detectEmotion(face.blendshapes));
+      face.participant.element.hidden = false;
+    });
+
+    const visibleParticipants = new Set(faces.map((face) => face.participant));
+    for (const participant of participants) {
+      if (!visibleParticipants.has(participant)) {
+        participant.hasFace = false;
+        participant.landmarks = null;
+        participant.element.hidden = participant.wordCount === 0;
       }
     }
 
-    const faceLandmarks = faceResults.faceLandmarks[0];
-    faceText.hidden = !faceLandmarks;
-    if (faceLandmarks) {
-      faceText.textContent = currentEmotion;
-      faceText.dataset.intensity = intensity.toFixed(2);
-      faceText.dataset.emotion = currentEmotion;
-      faceText.dataset.openness = (openness ?? 0.45).toFixed(2);
-      const faceOpenness = openness ?? 0.45;
-      const faceStyle = currentEmotion === "SAD"
-        ? {
-          ...emotionStyles.SAD,
-          family: intensity >= 0.5 ? "'Special Elite'" : "'IM Fell English'"
-        }
-        : emotionStyles[currentEmotion];
-      faceText.style.color = currentEmotion === "FOCUS"
-        ? focusColor(intensity)
-        : currentEmotion === "SAD"
-          ? sadColor(intensity)
-        : faceStyle.color;
-      updateFontStyle(faceText, faceStyle, faceOpenness);
-      faceText.style.transform = `translate(-50%, -50%) scale(${(0.8 + intensity * 0.55) * (0.68 + faceOpenness * 0.82)})`;
-      positionText(faceText, faceLandmarks);
+    matchHandsToFaces(gestureResults, faces);
+    for (const face of faces) {
+      const participant = face.participant;
+      const hand = participant.hand;
+      participant.hasHand = Boolean(hand);
+      participant.openness = hand
+        ? handOpenness(hand.landmarks) ?? 0.45
+        : 0.45;
+      if (hand && (isClosedFist(hand.landmarks) || hand.gesture === "Closed_Fist")) {
+        participant.openness = 0;
+      }
+      updateParticipantTypography(participant);
+
+      if (participant.writing) {
+        scheduleNextWord(participant, participant.generationId);
+      }
     }
 
-    vibeReadout.innerText = `Expression: ${currentEmotion} (${intensity.toFixed(2)})`;
+    for (const participant of participants) participant.hand = undefined;
+    updateLiveReadout();
+    updateControls();
   }
-  
+
   requestAnimationFrame(predictWebcam);
 }
+
+writeButton.addEventListener("click", startWriting);
+pauseButton.addEventListener("click", togglePause);
+clearButton.addEventListener("click", clearSentences);
+modelInput.addEventListener("change", checkOllama);
 
 setupAI();
