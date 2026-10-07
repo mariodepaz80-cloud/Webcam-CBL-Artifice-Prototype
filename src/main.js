@@ -11,11 +11,29 @@ const clearButton = document.getElementById("clear-button");
 const MAX_WORDS = 20;
 const WORD_INTERVAL_MS = 1500;
 const emotionStyles = {
-  CALM: { family: "'DM Serif Display', serif", style: "italic", color: "#8bdcff" },
-  JOY: { family: "'Bungee', sans-serif", style: "normal", color: "#ffe36e" },
-  FOCUS: { family: "'Climate Crisis', sans-serif", style: "normal" },
-  WOW: { family: "'Rubik Glitch', sans-serif", style: "normal", color: "#ff78a8" },
-  SAD: { family: "'IM Fell English', serif", style: "italic" }
+  CALM: {
+    families: ["'DM Serif Display', serif", "'Fraunces', serif", "'Bodoni Moda', serif"],
+    style: "italic",
+    color: "#8bdcff"
+  },
+  JOY: {
+    families: ["'Mountains of Christmas', cursive", "'Henny Penny', cursive", "'Kablammo', cursive"],
+    style: "normal",
+    color: "#ffe36e"
+  },
+  FOCUS: {
+    families: ["'Fira Sans', sans-serif", "'IBM Plex Mono', monospace", "'JetBrains Mono', monospace"],
+    style: "normal"
+  },
+  WOW: {
+    families: ["'Bungee', sans-serif", "'Climate Crisis', sans-serif", "'Rubik Glitch', sans-serif"],
+    style: "normal",
+    color: "#ff78a8"
+  },
+  SAD: {
+    families: ["'IM Fell English', serif", "'Fraunces', serif", "'UnifrakturCook', serif"],
+    style: "italic"
+  }
 };
 
 const participants = Array.from(document.querySelectorAll(".face-text")).map((element, index) => ({
@@ -136,6 +154,23 @@ function emotionColor(emotion, intensity) {
   }
 
   return emotionStyles[emotion].color;
+}
+
+function fontFamilyForIntensity(style, intensity) {
+  const normalizedIntensity = Math.max(0, Math.min(1, intensity));
+  const fontIndex = Math.min(
+    style.families.length - 1,
+    Math.floor(normalizedIntensity * style.families.length)
+  );
+  return style.families[fontIndex];
+}
+
+function applyEmotionStyle(word, emotion, intensity) {
+  const style = emotionStyles[emotion];
+  word.dataset.emotion = emotion;
+  word.style.fontFamily = fontFamilyForIntensity(style, intensity);
+  word.style.fontStyle = style.style;
+  word.style.color = emotionColor(emotion, intensity);
 }
 
 function faceCenter(landmarks) {
@@ -277,14 +312,10 @@ function queueStreamedWords(participant, sessionId, text) {
 }
 
 function appendWord(participant, word) {
-  const style = emotionStyles[participant.emotion];
   const span = document.createElement("span");
   span.className = "typed-word";
-  span.dataset.emotion = participant.emotion;
   span.textContent = word;
-  span.style.fontFamily = style.family;
-  span.style.fontStyle = style.style;
-  span.style.color = emotionColor(participant.emotion, participant.intensity);
+  applyEmotionStyle(span, participant.emotion, participant.intensity);
   participant.wordsElement.append(span, document.createTextNode(" "));
   participant.wordCount += 1;
 }
