@@ -7,9 +7,17 @@ const modelInput = document.getElementById("model-name");
 const writeButton = document.getElementById("write-button");
 const pauseButton = document.getElementById("pause-button");
 const clearButton = document.getElementById("clear-button");
+const completionPopup = document.getElementById("completion-popup");
+const dismissCompletionButton = document.getElementById("dismiss-completion");
 
-const MAX_WORDS = 20;
+const TARGET_WORDS = 20;
+const MIN_WORDS = TARGET_WORDS - 3;
+const MAX_WORDS = TARGET_WORDS + 3;
 const WORD_INTERVAL_MS = 1500;
+const securityStageThresholds = [4, 9, 14, MIN_WORDS];
+const EMOTION_SIGNAL_THRESHOLD = 0.28;
+const EMOTION_SIGNAL_CUE_THRESHOLD = 0.22;
+const EMOTION_STABILITY_FRAMES = 8;
 const emotionStyles = {
   CALM: {
     families: ["'DM Serif Display', serif", "'Fraunces', serif", "'Bodoni Moda', serif"],
@@ -30,6 +38,31 @@ const emotionStyles = {
     style: "normal",
     color: "#ff78a8"
   },
+  ANGER: {
+    families: ["'Bungee', sans-serif", "'Rubik Glitch', sans-serif", "'Climate Crisis', sans-serif"],
+    style: "normal",
+    color: "#ff705e"
+  },
+  STRESS: {
+    families: ["'JetBrains Mono', monospace", "'Fira Sans', sans-serif", "'Bungee', sans-serif"],
+    style: "normal",
+    color: "#ffae6b"
+  },
+  CONFUSION: {
+    families: ["'Kablammo', cursive", "'Fraunces', serif", "'Henny Penny', cursive"],
+    style: "normal",
+    color: "#c5a5ff"
+  },
+  DISGUST: {
+    families: ["'UnifrakturCook', serif", "'IM Fell English', serif", "'Rubik Glitch', sans-serif"],
+    style: "italic",
+    color: "#a7db7b"
+  },
+  CURIOSITY: {
+    families: ["'Bodoni Moda', serif", "'DM Serif Display', serif", "'Fraunces', serif"],
+    style: "italic",
+    color: "#8bdcff"
+  },
   SAD: {
     families: ["'IM Fell English', serif", "'Fraunces', serif", "'UnifrakturCook', serif"],
     style: "italic"
@@ -44,6 +77,8 @@ const participants = Array.from(document.querySelectorAll(".face-text")).map((el
   hasHand: false,
   emotion: "CALM",
   intensity: 0,
+  pendingEmotion: "CALM",
+  pendingEmotionFrames: 0,
   openness: 0.45,
   landmarks: null,
   trackCenter: null,
@@ -65,10 +100,7 @@ let modelsReady = false;
 let isPaused = false;
 let isStarting = false;
 let selectedModel;
-
-function categoryScore(categories, name) {
-  return categories.find((category) => category.categoryName === name)?.score ?? 0;
-}
+const sessionParticipants = new Set();
 
 function isClosedFist(landmarks) {
   if (!landmarks || landmarks.length < 21) return false;
@@ -104,36 +136,88 @@ function handOpenness(landmarks) {
 }
 
 function detectEmotion(categories = []) {
-  const smile = (
-    categoryScore(categories, "mouthSmileLeft") +
-    categoryScore(categories, "mouthSmileRight")
-  ) / 2;
-  const browFurrow = (
-    categoryScore(categories, "browDownLeft") +
-    categoryScore(categories, "browDownRight")
-  ) / 2;
-  const mouthFrown = (
-    categoryScore(categories, "mouthFrownLeft") +
-    categoryScore(categories, "mouthFrownRight")
-  ) / 2;
-  const sadFrown = Math.max(mouthFrown, categoryScore(categories, "browInnerUp") * 0.8);
-  const surprise = (
-    categoryScore(categories, "eyeWideLeft") +
-    categoryScore(categories, "eyeWideRight") +
-    categoryScore(categories, "jawOpen")
-  ) / 3;
+  const scores = new Map(categories.map(({ categoryName, score }) => [categoryName, score]));
+  const score = (name) => scores.get(name) ?? 0;
+  const average = (...names) => names.reduce((total, name) => total + score(name), 0) / names.length;
+  const browDownLeft = score("browDownLeft");
+  const browDownRight = score("browDownRight");
+  const browFurrow = (browDownLeft + browDownRight) / 2;
+  const browAsymmetry = Math.abs(browDownLeft - browDownRight);
+  const innerBrow = score("browInnerUp");
+  const eyeSquint = average("eyeSquintLeft", "eyeSquintRight");
+  const eyeWide = average("eyeWideLeft", "eyeWideRight");
+  const mouthPress = average("mouthPressLeft", "mouthPressRight");
+  const mouthFrown = average("mouthFrownLeft", "mouthFrownRight");
+  const smile = average("mouthSmileLeft", "mouthSmileRight");
+  const sneer = average("noseSneerLeft", "noseSneerRight");
+  const jawOpen = score("jawOpen");
+  const stressCueCount = [
+    eyeSquint,
+    mouthPress,
+    browFurrow
+  ].filter((value) => value >= EMOTION_SIGNAL_CUE_THRESHOLD).length;
+  const angerHasMultipleCues = browFurrow >= 0.25 &&
+    (mouthPress >= EMOTION_SIGNAL_CUE_THRESHOLD || sneer >= EMOTION_SIGNAL_CUE_THRESHOLD);
+  const confusionHasMultipleCues =
+    (browAsymmetry >= EMOTION_SIGNAL_CUE_THRESHOLD && (innerBrow >= 0.2 || eyeSquint >= 0.2)) ||
+    innerBrow >= 0.35;
 
-  if (smile > 0.3 && smile >= browFurrow && smile >= surprise) {
-    return { emotion: "JOY", intensity: smile };
+  const candidates = [
+    {
+      emotion: "ANGER",
+      intensity: angerHasMultipleCues ? browFurrow * 0.55 + mouthPress * 0.55 + sneer * 0.3 : 0
+    },
+    {
+      emotion: "STRESS",
+      intensity: stressCueCount >= 2 ? eyeSquint * 0.55 + mouthPress * 0.5 + browFurrow * 0.25 : 0
+    },
+    {
+      emotion: "CONFUSION",
+      intensity: confusionHasMultipleCues ? innerBrow * 0.5 + browAsymmetry * 0.65 + eyeSquint * 0.25 : 0
+    },
+    {
+      emotion: "DISGUST",
+      intensity: sneer * 0.7 + score("mouthUpperUpLeft") * 0.25 + score("mouthUpperUpRight") * 0.25
+    },
+    { emotion: "JOY", intensity: smile },
+    { emotion: "SAD", intensity: mouthFrown * 0.65 + innerBrow * 0.4 },
+    { emotion: "WOW", intensity: eyeWide * 0.45 + jawOpen * 0.6 },
+    {
+      emotion: "CURIOSITY",
+      intensity: average("browOuterUpLeft", "browOuterUpRight") * 0.55 + eyeWide * 0.35
+    },
+    { emotion: "FOCUS", intensity: browFurrow * 0.65 + eyeSquint * 0.3 }
+  ];
+  const strongest = candidates.reduce((best, candidate) =>
+    candidate.intensity > best.intensity ? candidate : best
+  );
+
+  return strongest.intensity >= EMOTION_SIGNAL_THRESHOLD
+    ? { emotion: strongest.emotion, intensity: Math.min(1, strongest.intensity) }
+    : { emotion: "CALM", intensity: 0 };
+}
+
+function updateParticipantEmotion(participant, categories) {
+  const detected = detectEmotion(categories);
+  if (detected.emotion === participant.emotion) {
+    participant.pendingEmotion = detected.emotion;
+    participant.pendingEmotionFrames = 0;
+    participant.intensity += (detected.intensity - participant.intensity) * 0.35;
+    return;
   }
-  if (sadFrown > 0.2 && sadFrown >= browFurrow && sadFrown >= surprise) {
-    return { emotion: "SAD", intensity: sadFrown };
+
+  if (detected.emotion !== participant.pendingEmotion) {
+    participant.pendingEmotion = detected.emotion;
+    participant.pendingEmotionFrames = 1;
+    return;
   }
-  if (browFurrow > 0.25 && browFurrow >= surprise) {
-    return { emotion: "FOCUS", intensity: browFurrow };
+
+  participant.pendingEmotionFrames += 1;
+  if (participant.pendingEmotionFrames >= EMOTION_STABILITY_FRAMES) {
+    participant.emotion = detected.emotion;
+    participant.intensity = detected.intensity;
+    participant.pendingEmotionFrames = 0;
   }
-  if (surprise > 0.25) return { emotion: "WOW", intensity: surprise };
-  return { emotion: "CALM", intensity: 0 };
 }
 
 function emotionColor(emotion, intensity) {
@@ -185,16 +269,34 @@ function faceCenter(landmarks) {
 function updateParticipantTypography(participant) {
   const { element, openness, emotion, intensity, landmarks } = participant;
   const center = faceCenter(landmarks);
+  const stage = participant.completed ? 5 : securityStageForWords(participant.wordCount);
   element.style.left = `${center.x * 100}%`;
   element.style.top = `${center.y * 100}%`;
   element.style.fontWeight = Math.round(100 + openness * 800);
   element.style.webkitTextStrokeWidth = `${openness * 2.5}px`;
   element.style.letterSpacing = `${-0.04 + openness * 0.12}em`;
+  element.dataset.securityStage = String(stage);
   element.style.transform =
-    `translate(-50%, -50%) scale(${(0.8 + intensity * 0.55) * (0.68 + openness * 0.82)})`;
+    `translate(-50%, -50%) scale(${(0.8 + intensity * 0.55) * (0.68 + openness * 0.82)}) skew(${stage * 1.2}deg, ${stage * -0.5}deg)`;
 
   const label = element.querySelector(".participant-label");
-  label.textContent = `PERSON ${participant.index + 1} · ${emotion}`;
+  label.textContent = stage >= 3
+    ? `PERSON ${participant.index + 1} · ${emotion} · PROFILE EXPOSED`
+    : stage
+      ? `PERSON ${participant.index + 1} · ${emotion} · PROFILE BUILDING`
+      : `PERSON ${participant.index + 1} · ${emotion}`;
+}
+
+function securityStageForWords(wordCount) {
+  return securityStageThresholds.filter((threshold) => wordCount >= threshold).length;
+}
+
+function updateSecurityDistortion() {
+  const wordCount = Math.max(...participants.map((participant) => participant.wordCount));
+  const sessionComplete = sessionParticipants.size > 0 &&
+    [...sessionParticipants].every((participant) => participant.completed);
+  const stage = sessionComplete ? 5 : securityStageForWords(wordCount);
+  document.getElementById("container").dataset.securityStage = String(stage);
 }
 
 function countActiveWriters() {
@@ -211,7 +313,7 @@ function updateControls() {
   );
   writeButton.disabled = !modelsReady || !canStart || isPaused || isStarting;
   pauseButton.disabled = countActiveWriters() === 0;
-  pauseButton.textContent = isPaused ? "Resume" : "Pause";
+  pauseButton.textContent = isPaused ? "Resume scan" : "Pause scan";
 }
 
 function updateStatus(message, ready = false) {
@@ -223,26 +325,26 @@ function updateStatus(message, ready = false) {
 function updateLiveReadout() {
   const present = participants.filter((participant) => participant.hasFace);
   if (!present.length) {
-    vibeReadout.textContent = "No faces detected · invite up to two people into the frame";
+    vibeReadout.textContent = "NO SIGNAL · STEP INTO FRAME TO BEGIN OBSERVATION";
     return;
   }
 
   vibeReadout.textContent = present.map((participant) => {
     const hand = participant.hasHand
-      ? `hand ${Math.round(participant.openness * 100)}%`
-      : "show a hand to shape the type";
-    return `Person ${participant.index + 1}: ${participant.emotion} · ${hand}`;
+      ? `HAND ${Math.round(participant.openness * 100)}%`
+      : "SHOW A HAND TO SHAPE THE TYPE";
+    return `SIGNAL 0${participant.index + 1} · ${participant.emotion} · ${hand}`;
   }).join("  |  ");
 }
 
 function updateSessionStatus() {
   const active = countActiveWriters();
   if (isPaused && active) {
-    updateStatus("Paused · both sentences are saved");
+    updateStatus("Scan paused · profile held in this session");
     return;
   }
   if (active) {
-    updateStatus(`Writing slowly · ${active} sentence${active === 1 ? "" : "s"} · ~30 seconds each`, true);
+    updateStatus(`Composing ${active} profile${active === 1 ? "" : "s"} · take a moment`, true);
     return;
   }
 
@@ -254,8 +356,8 @@ function updateSessionStatus() {
   }
   if (completed) {
     const completion = completed === participants.length
-      ? "2 sentences complete · 20 words each"
-      : `Person ${participants.find((participant) => participant.completed).index + 1} complete · 20 words`;
+      ? `Profiles composed · ${MIN_WORDS}–${MAX_WORDS} words each · no verdict`
+      : `Signal 0${participants.find((participant) => participant.completed).index + 1} composed · no verdict`;
     updateStatus(completion, true);
   }
 }
@@ -293,12 +395,13 @@ async function checkOllama() {
 
 function buildPrompt(participant) {
   return [
-    "You are helping create a live, poetic typography artwork.",
-    "The camera estimates visible facial expression only; do not claim to know a person's true feelings.",
-    `Person ${participant.index + 1} currently has a ${participant.emotion.toLowerCase()} visible-expression impression with signal strength ${participant.intensity.toFixed(2)}.`,
-    "Write exactly 20 unique English words as one natural, vivid, first-person sentence inspired by this impression.",
-    "Avoid repeating words or phrases. Use varied, concrete language.",
-    "Output only the sentence, with no label, quotation marks, numbers, explanation, or markdown."
+    "Write one poetic, slightly eerie sentence about data privacy. Begin with a brief abstract image, then turn it into a clear data-safety caution.",
+    "The final clause must be a complete independent clause with an explicit subject and finite verb, not a fragment.",
+    "End by advising the reader to check where their data goes or who can access it before sharing.",
+    "Do not guess or describe the reader's identity, lifestyle, habits, choices, or personal circumstances.",
+    `The uncertain expression estimate (${participant.emotion.toLowerCase()}, signal ${participant.intensity.toFixed(2)}) may color the tone only; it reveals no personal facts.`,
+    `Write one grammatical sentence of ${MIN_WORDS}–${MAX_WORDS} words, aiming for ${TARGET_WORDS}. Use a semicolon or conjunction to join the poetic opening to the complete final clause; adjust the length as needed to finish the thought.`,
+    "Output only the sentence, with no heading, quotation marks, count, explanation, or markdown."
   ].join(" ");
 }
 
@@ -318,6 +421,27 @@ function appendWord(participant, word) {
   applyEmotionStyle(span, participant.emotion, participant.intensity);
   participant.wordsElement.append(span, document.createTextNode(" "));
   participant.wordCount += 1;
+  updateSecurityDistortion();
+}
+
+function completeSentence(participant) {
+  if (participant.completed) return;
+
+  const lastWord = participant.wordsElement.querySelector(".typed-word:last-of-type");
+  if (lastWord && !/[.!?]$/u.test(lastWord.textContent)) {
+    lastWord.textContent += ".";
+  }
+  participant.writing = false;
+  participant.completed = true;
+  participant.controller?.abort();
+  participant.controller = undefined;
+  updateSecurityDistortion();
+  completionPopup.hidden = !(
+    sessionParticipants.size > 0 &&
+    [...sessionParticipants].every((entry) => entry.completed)
+  );
+  updateControls();
+  updateSessionStatus();
 }
 
 function scheduleNextWord(participant, sessionId) {
@@ -330,20 +454,15 @@ function scheduleNextWord(participant, sessionId) {
 
     appendWord(participant, participant.wordQueue.shift());
     if (participant.wordCount >= MAX_WORDS) {
-      const lastWord = participant.wordsElement.querySelector(".typed-word:last-of-type");
-      if (lastWord && !/[.!?]$/u.test(lastWord.textContent)) {
-        lastWord.textContent += ".";
-      }
-      participant.writing = false;
-      participant.completed = true;
-      participant.controller?.abort();
-      participant.controller = undefined;
-      updateControls();
-      updateSessionStatus();
+      completeSentence(participant);
       return;
     }
 
     if (participant.generationDone && !participant.wordQueue.length) {
+      if (participant.wordCount >= MIN_WORDS) {
+        completeSentence(participant);
+        return;
+      }
       participant.writing = false;
       updateControls();
       updateSessionStatus();
@@ -367,10 +486,10 @@ async function generateSentence(participant, sessionId) {
         prompt: buildPrompt(participant),
         stream: true,
         options: {
-          num_predict: 96,
+          num_predict: 72,
           repeat_penalty: 1.2,
           repeat_last_n: 64,
-          temperature: 0.8
+          temperature: 0.55
         }
       })
     });
@@ -412,9 +531,9 @@ async function generateSentence(participant, sessionId) {
 
       if (buffer.trim()) readLine(buffer);
       if (pendingText.trim()) queueStreamedWords(participant, sessionId, pendingText.trim());
-      if (participant.wordQueue.length + participant.wordCount < MAX_WORDS &&
+      if (participant.wordQueue.length + participant.wordCount < MIN_WORDS &&
           participant.generationId === sessionId && !participant.error) {
-        participant.error = "The model returned fewer than 20 words. Clear and try again.";
+        participant.error = `The model returned fewer than ${MIN_WORDS} words. Clear and try again.`;
         console.error(participant.error);
       }
     } finally {
@@ -438,11 +557,14 @@ async function generateSentence(participant, sessionId) {
   } finally {
     if (participant.generationId === sessionId) participant.generationDone = true;
     if (participant.controller === controller) participant.controller = undefined;
-    if (participant.generationId === sessionId && !participant.wordQueue.length &&
-        participant.wordCount < MAX_WORDS) {
-      participant.writing = false;
-      updateControls();
-      updateSessionStatus();
+    if (participant.generationId === sessionId && !participant.wordQueue.length) {
+      if (participant.wordCount >= MIN_WORDS) {
+        completeSentence(participant);
+      } else {
+        participant.writing = false;
+        updateControls();
+        updateSessionStatus();
+      }
     }
   }
 }
@@ -458,6 +580,7 @@ async function startWriting() {
     if (!await checkOllama()) return;
 
     for (const participant of targets) {
+      sessionParticipants.add(participant);
       participant.generationId += 1;
       participant.wordQueue = [];
       participant.wordCount = 0;
@@ -467,6 +590,8 @@ async function startWriting() {
       participant.writing = true;
       void generateSentence(participant, participant.generationId);
     }
+    completionPopup.hidden = true;
+    updateSecurityDistortion();
     updateSessionStatus();
   } finally {
     isStarting = false;
@@ -492,6 +617,8 @@ function togglePause() {
 
 function clearSentences() {
   isPaused = false;
+  sessionParticipants.clear();
+  completionPopup.hidden = true;
   for (const participant of participants) {
     participant.generationId += 1;
     participant.controller?.abort();
@@ -505,6 +632,7 @@ function clearSentences() {
     participant.error = undefined;
     participant.element.hidden = !participant.hasFace;
   }
+  updateSecurityDistortion();
   updateStatus("Sentences cleared");
   updateControls();
 }
@@ -654,7 +782,7 @@ function predictWebcam() {
       face.participant.hasFace = true;
       face.participant.landmarks = face.landmarks;
       face.participant.trackCenter = face.center;
-      Object.assign(face.participant, detectEmotion(face.blendshapes));
+      updateParticipantEmotion(face.participant, face.blendshapes);
       face.participant.element.hidden = false;
     });
 
@@ -696,6 +824,9 @@ function predictWebcam() {
 writeButton.addEventListener("click", startWriting);
 pauseButton.addEventListener("click", togglePause);
 clearButton.addEventListener("click", clearSentences);
+dismissCompletionButton.addEventListener("click", () => {
+  completionPopup.hidden = true;
+});
 modelInput.addEventListener("change", checkOllama);
 
 setupAI();
