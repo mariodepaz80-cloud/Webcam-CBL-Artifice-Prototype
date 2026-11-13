@@ -1,6 +1,6 @@
 :root {
   color-scheme: dark;
-  font-family: "Space Grotesk", sans-serif;
+  font-family: "Inter", sans-serif;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   background: #10100f;
@@ -160,6 +160,15 @@ video {
   transition: color 180ms ease;
 }
 
+.token {
+  --confidence: 0.5;
+  font-family: "Inter", sans-serif;
+  font-variation-settings: "wght" calc(100 + 600 * var(--confidence));
+  opacity: calc(0.35 + 0.65 * var(--confidence));
+  transform: translateY(calc((1 - var(--confidence)) * 0.08em));
+  transition: color 180ms ease, opacity 180ms ease, transform 180ms ease;
+}
+
 #vibe-readout {
   position: absolute;
   z-index: 2;
@@ -301,10 +310,6 @@ video {
   .controls {
     align-items: stretch;
     flex-direction: column;
-  }
-
-  .model-control input {
-    width: 100%;
   }
 
   .action-buttons button {

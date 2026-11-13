@@ -8,7 +8,7 @@
     <link rel="stylesheet" href="/src/style.css" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=Bodoni+Moda:opsz,wght@6..96,400..900&family=Bungee&family=Climate+Crisis&family=DM+Serif+Display&family=Fira+Sans:wght@400;600;700&family=Fraunces:ital,opsz,wght@0,9..144,100..900;1,9..144,100..900&family=Henny+Penny&family=IBM+Plex+Mono:wght@400;500;600;700&family=IM+Fell+English:ital@0;1&family=JetBrains+Mono:wght@400;500;600;700&family=Kablammo&family=Mountains+of+Christmas:wght@400;700&family=Rubik+Glitch&family=UnifrakturCook:wght@700&display=swap" rel="stylesheet" />
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@100..900&family=Bodoni+Moda:opsz,wght@6..96,400..900&family=Bungee&family=Climate+Crisis&family=DM+Serif+Display&family=Fira+Sans:wght@400;600;700&family=Fraunces:ital,opsz,wght@0,9..144,100..900;1,9..144,100..900&family=Henny+Penny&family=IBM+Plex+Mono:wght@400;500;600;700&family=IM+Fell+English:ital@0;1&family=JetBrains+Mono:wght@400;500;600;700&family=Kablammo&family=Mountains+of+Christmas:wght@400;700&family=Rubik+Glitch&family=UnifrakturCook:wght@700&display=swap" rel="stylesheet" />
   </head>
   <body>
     <main class="app-shell">
@@ -17,7 +17,7 @@
           <p class="eyebrow">A live expression study</p>
           <h1>Feeling in <span>Type</span></h1>
         </div>
-        <p class="heading-note">Two people. Twenty words each. About 30 seconds to shape the type.</p>
+        <p class="heading-note">Two people. Up to 20 words each. About 30 seconds to shape the type.</p>
       </header>
 
       <section id="container" aria-label="Live webcam and expression typography">
@@ -36,8 +36,8 @@
 
       <section class="controls" aria-label="Sentence controls">
         <label class="model-control" for="model-name">
-          <span>LOCAL MODEL</span>
-          <input id="model-name" type="text" value="llama3.2" autocomplete="off" spellcheck="false" />
+          <span>LOCAL OLLAMA MODEL</span>
+          <input id="model-name" type="text" value="llama3.2:1b" autocomplete="off" spellcheck="false" />
         </label>
         <div class="action-buttons">
           <button id="write-button" class="primary-button" type="button" disabled>Start writing <span aria-hidden="true">↗</span></button>
@@ -48,7 +48,7 @@
 
       <footer class="footnote">
         <span id="llm-status" role="status">Checking local Ollama model…</span>
-        <span>Expression is an impression, not a diagnosis. Words are generated locally.</span>
+        <span>Expression is an impression, not a diagnosis. Token probability is not truth.</span>
       </footer>
     </main>
     <script type="module" src="/src/main.js"></script>
