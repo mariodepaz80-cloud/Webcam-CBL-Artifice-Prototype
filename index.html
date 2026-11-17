@@ -3,69 +3,20 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#0b0e0c" />
-    <title>Feeling in Type — The Observation Room</title>
-    <link rel="stylesheet" href="/src/style.css" />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=Bodoni+Moda:opsz,wght@6..96,400..900&family=Bungee&family=Climate+Crisis&family=DM+Serif+Display&family=Fira+Sans:wght@400;600;700&family=Fraunces:ital,opsz,wght@0,9..144,100..900;1,9..144,100..900&family=Henny+Penny&family=IBM+Plex+Mono:wght@400;500;600;700&family=IM+Fell+English:ital@0;1&family=JetBrains+Mono:wght@400;500;600;700&family=Kablammo&family=Mountains+of+Christmas:wght@400;700&family=Rubik+Glitch&family=UnifrakturCook:wght@700&display=swap" rel="stylesheet" />
+    <title>Typographic Vibe Tracker</title>
+    <!-- Updated path to point inside the src folder -->
+    <link rel="stylesheet" href="/src/style.css">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Bungee&family=Climate+Crisis&family=DM+Serif+Display&family=Monoton&family=Rubik+Glitch&family=Space+Grotesk:wght@400;600;700&display=swap" rel="stylesheet">
   </head>
   <body>
-    <main class="app-shell">
-      <div class="topline">
-        <a class="wordmark" href="/" aria-label="Feeling in Type home">F<span>/</span>T</a>
-        <span class="topline-caption">FIELD NOTES <span>—</span> 001</span>
-        <span class="topline-status"><i aria-hidden="true"></i> EXPERIMENT IN PROGRESS</span>
-      </div>
-
-      <header class="page-heading">
-        <div>
-          <p class="eyebrow"><span>01</span> THE OBSERVATION ROOM</p>
-          <h1>Feeling in <span>Type</span></h1>
-        </div>
-        <p class="heading-note">A face becomes a signal. A signal becomes a story. Step into frame and see what the machine thinks it sees.</p>
-      </header>
-
-      <section id="container" aria-label="Live webcam and expression typography">
-        <video id="webcam" autoplay playsinline muted></video>
-        <div id="participant-one" class="face-text" aria-live="polite" aria-label="Person one sentence" hidden>
-          <span class="participant-label">PERSON 1 · CALM</span>
-          <div class="sentence-words"></div>
-        </div>
-        <div id="participant-two" class="face-text" aria-live="polite" aria-label="Person two sentence" hidden>
-          <span class="participant-label">PERSON 2 · CALM</span>
-          <div class="sentence-words"></div>
-        </div>
-        <div class="feed-meta" aria-hidden="true">
-          <span>CAM 01 <i></i> LOCAL PREVIEW</span>
-          <span>FACE / HAND TRACKING</span>
-        </div>
-        <aside id="completion-popup" class="completion-popup" role="status" aria-live="polite" hidden>
-          <button id="dismiss-completion" class="dismiss-completion" type="button" aria-label="Dismiss simulated breach notice">×</button>
-          <span class="popup-kicker"><i aria-hidden="true"></i> SIMULATED BREACH / PROFILE COMPLETE</span>
-          <p>A few signals became a shadow of a profile. This is only a simulation; your camera image stayed in this browser.</p>
-        </aside>
-        <div id="vibe-readout">Loading face and hand tracking…</div>
-        <div class="camera-mark"><i aria-hidden="true"></i> LIVE FEED <span>/</span> BROWSER ONLY</div>
-      </section>
-
-      <section class="controls" aria-label="Sentence controls">
-        <label class="model-control" for="model-name">
-          <span>VOICE ENGINE <i>· LOCAL</i></span>
-          <input id="model-name" type="text" value="llama3.2" autocomplete="off" spellcheck="false" />
-        </label>
-        <div class="action-buttons">
-          <button id="write-button" class="primary-button" type="button" disabled>Generate profile <span aria-hidden="true">↗</span></button>
-          <button id="pause-button" class="secondary-button" type="button" disabled>Pause scan</button>
-          <button id="clear-button" class="secondary-button" type="button">Reset</button>
-        </div>
-      </section>
-
-      <footer class="footnote">
-        <span id="llm-status" role="status">Checking local Ollama model…</span>
-        <span class="privacy-note"><b>THE FINE PRINT</b> Frames stay in this browser. Prompts go to local Ollama. Labels are estimates from facial movement, not feelings or diagnoses.</span>
-      </footer>
-    </main>
+    <div id="container">
+      <video id="webcam" autoplay playsinline></video>
+      <div id="face-text" aria-hidden="true">CALM</div>
+      <div id="vibe-readout">Waiting for camera...</div>
+    </div>
+    <!-- Updated path to point inside the src folder -->
     <script type="module" src="/src/main.js"></script>
   </body>
 </html>
