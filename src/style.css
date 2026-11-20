@@ -41,26 +41,16 @@ input {
   align-items: end;
   justify-content: space-between;
   gap: 24px;
-  width: min(760px, calc(100% - 48px));
+  width: auto;
   pointer-events: none;
 }
 
-.eyebrow,
-.model-control > span,
-.camera-mark {
+.model-control > span {
   color: #e6dfd0;
   font-size: 0.66rem;
   font-weight: 600;
   letter-spacing: 0.17em;
   text-transform: uppercase;
-}
-
-.eyebrow {
-  margin: 0 0 13px;
-}
-
-.eyebrow span {
-  color: #ffcd70;
 }
 
 h1 {
@@ -79,16 +69,6 @@ h1 span {
   font-style: italic;
   font-weight: 400;
   letter-spacing: -0.075em;
-}
-
-.heading-note {
-  max-width: 180px;
-  margin: 0 0 5px;
-  color: rgb(244 240 232 / 82%);
-  font-size: 0.82rem;
-  line-height: 1.55;
-  text-align: right;
-  text-shadow: 0 2px 12px rgb(0 0 0 / 80%);
 }
 
 #container {
@@ -474,47 +454,27 @@ body.show-alternatives .token::after {
   font-size: 0.68rem !important;
 }
 
-.camera-mark {
-  position: absolute;
-  z-index: 2;
-  bottom: 194px;
-  left: clamp(24px, 6vw, 90px);
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  color: #f4f0e8;
-  font-size: 0.6rem;
-}
-
-.camera-mark > span:not(.live-dot) {
-  color: #ffcd70;
-}
-
-.live-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: #ff705f;
-  box-shadow: 0 0 12px rgb(255 112 95 / 80%);
-}
-
 .controls {
   position: absolute;
   z-index: 3;
+  left: 0;
   right: clamp(20px, 6vw, 90px);
   bottom: 72px;
-  left: clamp(20px, 6vw, 90px);
   display: flex;
   align-items: end;
-  justify-content: space-between;
+  justify-content: flex-end;
   gap: 20px;
-  max-width: 1220px;
-  margin: 0 auto;
+  width: auto;
   padding: 0;
 }
 
 .model-control {
+  position: fixed;
+  z-index: 4;
+  bottom: 22px;
+  left: clamp(20px, 4vw, 56px);
   display: grid;
+  width: 190px;
   gap: 7px;
 }
 
@@ -583,16 +543,15 @@ body.show-alternatives .token::after {
 }
 
 .footnote {
-  position: absolute;
+  position: fixed;
   z-index: 3;
   right: clamp(20px, 6vw, 90px);
   bottom: 24px;
-  left: clamp(20px, 6vw, 90px);
   display: flex;
-  justify-content: space-between;
-  gap: 16px;
-  max-width: 1220px;
-  margin: 0 auto;
+  justify-content: flex-end;
+  width: auto;
+  max-width: min(45vw, 400px);
+  text-align: right;
   color: rgb(244 240 232 / 72%);
   font-size: 0.65rem;
   line-height: 1.5;
@@ -610,18 +569,12 @@ body.show-alternatives .token::after {
   .page-heading {
     top: 25px;
     left: 22px;
-    display: block;
-    width: calc(100% - 44px);
+    width: auto;
   }
 
   h1 {
     max-width: 360px;
     font-size: clamp(2.7rem, 9.5vw, 4.2rem);
-  }
-
-  .heading-note {
-    margin: 16px 0 0;
-    text-align: left;
   }
 
   #vibe-readout {
@@ -654,37 +607,41 @@ body.show-alternatives .token::after {
     bottom: 187px;
   }
 
-  .camera-mark {
-    bottom: 187px;
-    left: 22px;
-    font-size: 0.53rem;
+  .controls {
+    left: 0;
+    right: 12px;
+    bottom: 72px;
+    align-items: end;
+    flex-direction: row;
+    gap: 0;
   }
 
-  .controls {
-    right: 12px;
-    bottom: 67px;
+  .model-control {
+    bottom: 18px;
     left: 12px;
-    align-items: stretch;
-    flex-direction: column;
-    gap: 12px;
-    padding: 12px;
+    width: 126px;
   }
 
   .model-control input {
     width: 100%;
   }
 
+  .action-buttons {
+    max-width: calc(100vw - 158px);
+    justify-content: flex-end;
+    gap: 4px;
+  }
+
   .action-buttons button {
-    flex: 1 1 auto;
-    padding: 0 10px;
+    flex: 0 1 auto;
+    min-height: 34px;
+    padding: 0 7px;
+    font-size: 0.65rem;
   }
 
   .footnote {
     right: 16px;
     bottom: 12px;
-    left: 16px;
-    flex-direction: column;
-    gap: 2px;
     font-size: 0.59rem;
   }
 
@@ -699,10 +656,6 @@ body.show-alternatives .token::after {
 }
 
 @media (max-width: 380px) {
-  .heading-note {
-    display: none;
-  }
-
   .action-buttons {
     gap: 5px;
   }

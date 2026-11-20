@@ -321,15 +321,15 @@ function updateStatus(message, ready = false) {
 function updateLiveReadout() {
   const present = participants.filter((participant) => participant.hasFace);
   if (!present.length) {
-    vibeReadout.textContent = "No faces detected · invite up to two people into the frame";
+    vibeReadout.textContent = "NO FACE";
     return;
   }
 
   vibeReadout.textContent = present.map((participant) => {
     const hand = participant.hasHand
-      ? `hand ${Math.round(participant.openness * 100)}%`
-      : "show a hand to shape the type";
-    return `Person ${participant.index + 1}: ${participant.emotion} · ${hand}`;
+      ? ` · HAND ${Math.round(participant.openness * 100)}%`
+      : "";
+    return `P${participant.index + 1} · ${participant.emotion}${hand}`;
   }).join("  |  ");
 }
 
@@ -821,7 +821,7 @@ function assignFaceParticipants(faces) {
 }
 
 async function setupAI() {
-  vibeReadout.textContent = "Loading face and hand tracking…";
+  vibeReadout.textContent = "LOADING TRACKING";
   updateStatus("Checking local Ollama model…");
   try {
     const vision = await FilesetResolver.forVisionTasks(
@@ -853,19 +853,19 @@ async function setupAI() {
     updateControls();
     await startCamera();
   } catch (error) {
-    vibeReadout.textContent = `Tracking setup failed: ${error.message}`;
+    vibeReadout.textContent = "TRACKING ERROR";
     console.error("Could not initialize face and hand tracking:", error);
   }
 }
 
 async function startCamera() {
-  vibeReadout.textContent = "Requesting camera access…";
+  vibeReadout.textContent = "CAMERA ACCESS";
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ video: true });
     video.srcObject = stream;
     video.addEventListener("loadeddata", predictWebcam, { once: true });
   } catch (error) {
-    vibeReadout.textContent = `Camera unavailable: ${error.message}`;
+    vibeReadout.textContent = "CAMERA ERROR";
     console.error("Could not start the webcam:", error);
   }
 }

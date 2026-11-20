@@ -14,11 +14,7 @@
   <body>
     <main class="app-shell">
       <header class="page-heading">
-        <div>
-          <p class="eyebrow">A live expression study <span>— 01</span></p>
-          <h1>Is AI <span>infallible?</span></h1>
-        </div>
-        <p class="heading-note">A face is not a feeling.<br />Watch an algorithm make its guess.</p>
+        <h1>Is AI <span>infallible?</span></h1>
       </header>
 
       <section id="container" aria-label="Live webcam and expression typography">
@@ -52,13 +48,12 @@
           </div>
         </div>
         <div id="vibe-readout">Loading face and hand tracking…</div>
-        <div id="temperature-readout" aria-live="polite">AI randomness · Temperature <span id="temperature-value">0.8</span></div>
+        <div id="temperature-readout" aria-live="polite">TEMP <span id="temperature-value">0.8</span></div>
         <div id="hallucination-explanation" hidden>
           High token probability measures how likely a phrase is in the model's learned language patterns, not whether it is true.
           A confident-sounding answer can still repeat a misconception.
         </div>
         <button id="why-hallucination-button" type="button" aria-controls="hallucination-explanation" aria-expanded="false" hidden>Why did the AI look so sure?</button>
-        <div class="camera-mark"><span class="live-dot"></span> LIVE STUDY <span>·</span> LOCAL CAMERA</div>
       </section>
 
       <div id="explainer-toast" class="explainer-toast" role="status" aria-live="polite" hidden>
@@ -83,7 +78,6 @@
 
       <footer class="footnote">
         <span id="llm-status" role="status">Checking local Ollama model…</span>
-        <span>Expression is an impression, not a diagnosis. Token probability is not truth.</span>
       </footer>
     </main>
     <script type="module" src="/src/main.js"></script>
