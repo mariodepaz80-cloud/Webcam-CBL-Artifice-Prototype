@@ -4,20 +4,21 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#10100f" />
-    <title>Feeling in Type — Live Expression Study</title>
+    <title>Is AI Infallible? — A Live Expression Study</title>
     <link rel="stylesheet" href="/src/style.css" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@100..900&family=Bodoni+Moda:opsz,wght@6..96,400..900&family=Bungee&family=Climate+Crisis&family=DM+Serif+Display&family=Fira+Sans:wght@400;600;700&family=Fraunces:ital,opsz,wght@0,9..144,100..900;1,9..144,100..900&family=Henny+Penny&family=IBM+Plex+Mono:wght@400;500;600;700&family=IM+Fell+English:ital@0;1&family=JetBrains+Mono:wght@400;500;600;700&family=Kablammo&family=Mountains+of+Christmas:wght@400;700&family=Rubik+Glitch&family=UnifrakturCook:wght@700&display=swap" rel="stylesheet" />
+    <link href="https://fonts.googleapis.com/css2?family=Roboto+Flex:opsz,wght@8..144,100..1000&family=Recursive:CASL,MONO,slnt,wght@0..1,0..1,-15..0,300..1000&display=swap" rel="stylesheet" />
   </head>
   <body>
     <main class="app-shell">
       <header class="page-heading">
         <div>
-          <p class="eyebrow">A live expression study</p>
-          <h1>Feeling in <span>Type</span></h1>
+          <p class="eyebrow">A live expression study <span>— 01</span></p>
+          <h1>Is AI <span>infallible?</span></h1>
         </div>
-        <p class="heading-note">Two people. Up to 20 words each. About 30 seconds to shape the type.</p>
+        <p class="heading-note">A face is not a feeling.<br />Watch an algorithm make its guess.</p>
       </header>
 
       <section id="container" aria-label="Live webcam and expression typography">
@@ -25,24 +26,58 @@
         <div id="participant-one" class="face-text" aria-live="polite" aria-label="Person one sentence" hidden>
           <span class="participant-label">PERSON 1 · CALM</span>
           <div class="sentence-words"></div>
+          <div class="audit-columns" hidden>
+            <section class="audit-column">
+              <span class="audit-heading">READING A</span>
+              <div class="audit-words"></div>
+            </section>
+            <section class="audit-column">
+              <span class="audit-heading">READING B</span>
+              <div class="audit-words"></div>
+            </section>
+          </div>
         </div>
         <div id="participant-two" class="face-text" aria-live="polite" aria-label="Person two sentence" hidden>
           <span class="participant-label">PERSON 2 · CALM</span>
           <div class="sentence-words"></div>
+          <div class="audit-columns" hidden>
+            <section class="audit-column">
+              <span class="audit-heading">READING A</span>
+              <div class="audit-words"></div>
+            </section>
+            <section class="audit-column">
+              <span class="audit-heading">READING B</span>
+              <div class="audit-words"></div>
+            </section>
+          </div>
         </div>
         <div id="vibe-readout">Loading face and hand tracking…</div>
-        <div class="camera-mark">LIVE STUDY <span>·</span> LOCAL CAMERA</div>
+        <div id="temperature-readout" aria-live="polite">AI randomness · Temperature <span id="temperature-value">0.8</span></div>
+        <div id="hallucination-explanation" hidden>
+          High token probability measures how likely a phrase is in the model's learned language patterns, not whether it is true.
+          A confident-sounding answer can still repeat a misconception.
+        </div>
+        <button id="why-hallucination-button" type="button" aria-controls="hallucination-explanation" aria-expanded="false" hidden>Why did the AI look so sure?</button>
+        <div class="camera-mark"><span class="live-dot"></span> LIVE STUDY <span>·</span> LOCAL CAMERA</div>
       </section>
+
+      <div id="explainer-toast" class="explainer-toast" role="status" aria-live="polite" hidden>
+        <span class="explainer-label">WHAT JUST HAPPENED</span>
+        <strong id="explainer-title"></strong>
+        <p id="explainer-message"></p>
+      </div>
+      <button id="hints-toggle" class="hints-toggle" type="button" aria-pressed="true">Hide Hints</button>
 
       <section class="controls" aria-label="Sentence controls">
         <label class="model-control" for="model-name">
-          <span>LOCAL OLLAMA MODEL</span>
+          <span>LOCAL MODEL</span>
           <input id="model-name" type="text" value="llama3.2:1b" autocomplete="off" spellcheck="false" />
         </label>
         <div class="action-buttons">
-          <button id="write-button" class="primary-button" type="button" disabled>Start writing <span aria-hidden="true">↗</span></button>
+          <button id="write-button" class="primary-button" type="button" disabled>Begin the test <span aria-hidden="true">↗</span></button>
           <button id="pause-button" class="secondary-button" type="button" disabled>Pause</button>
           <button id="clear-button" class="secondary-button" type="button">Clear</button>
+          <button id="hallucination-button" class="secondary-button demo-toggle" type="button" aria-pressed="false">Test Confident Hallucination</button>
         </div>
       </section>
 
