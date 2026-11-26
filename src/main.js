@@ -2,6 +2,8 @@ import { FaceLandmarker, GestureRecognizer, FilesetResolver } from "@mediapipe/t
 
 const stage = document.getElementById("stage");
 const video = document.getElementById("webcam");
+const skeletonCanvas = document.getElementById("hand-skeleton-canvas");
+const skeletonCtx = skeletonCanvas ? skeletonCanvas.getContext("2d") : null;
 const vibeReadout = document.getElementById("vibe-readout");
 const ludicToast = document.getElementById("ludic-toast");
 const llmStatus = document.getElementById("llm-status");
@@ -19,13 +21,18 @@ const handCursors = [
   document.getElementById("hand-cursor-1")
 ];
 
-const ARTWORK_MORPH_DELAY_MS = 1500;
-const ARTWORK_TRANSITION_MS = 900;
+const SINGLE_WORD_LIMIT = 1;
 
 // Hold durations (in ms)
 const SUMMON_HOLD_MS = 4000;
 const JUDGE_HOLD_MS = 1200;
 const FLICKER_GRACE_MS = 350;
+
+// Two-hand crush thresholds (normalized screen distance between hands)
+const CRUSH_ENGAGE_SPAN = 0.24;
+const CRUSH_TRIGGER_SPAN = 0.14;
+const CRUSH_PROXIMITY = 0.26;
+const CRUSH_COOLDOWN_MS = 1100;
 
 // Pinch hysteresis: tighter threshold to grab, wider threshold to release cleanly
 const PINCH_GRAB_THRESHOLD = 0.048;
@@ -33,37 +40,91 @@ const PINCH_RELEASE_THRESHOLD = 0.074;
 const PINCH_COOLDOWN_MS = 300;
 const RING_CIRCUMFERENCE = 2 * Math.PI * 26;
 
-const participants = Array.from(document.querySelectorAll(".face-text")).map((element, index) => ({
-  index,
-  element,
-  artworkElement: element.querySelector(".font-artwork"),
-  hasFace: false,
-  hasHand: false,
-  emotion: "CALM",
-  intensity: 0,
-  emotionScores: {},
-  openness: 0.45,
-  stretchX: 1, // Controlled by two-hand distance (4.1)
-  landmarks: null,
-  trackCenter: null,
-  pos: { x: index === 0 ? 0.34 : 0.66, y: 0.44 },
-  manuallyPlaced: false,
-  isGrabbed: false,
-  grabHandSlot: undefined,
-  remixCount: 0,
-  writing: false,
-  completed: false,
-  timer: undefined,
-  artworkTransitionTimer: undefined,
-  controller: undefined,
-  generationId: 0,
-  artworkReady: false,
-  artworkEmotion: undefined,
-  artworkIntensity: 0,
-  error: undefined
-}));
+// 21-point MediaPipe hand bone connections
+const HAND_CONNECTIONS = [
+  [0, 1], [1, 2], [2, 3], [3, 4],
+  [0, 5], [5, 6], [6, 7], [7, 8],
+  [5, 9], [9, 10], [10, 11], [11, 12],
+  [9, 13], [13, 14], [14, 15], [15, 16],
+  [13, 17], [0, 17], [17, 18], [18, 19], [19, 20]
+];
 
-// Keepsake items stamped on screen (interactive & collidable!)
+// 8-emotion typographic & color palette
+const emotionStyles = {
+  CALM: {
+    families: ["'DM Serif Display', serif", "'Fraunces', serif", "'Bodoni Moda', serif"],
+    style: "italic",
+    color: "#8bdcff"
+  },
+  JOY: {
+    families: ["'Mountains of Christmas', cursive", "'Henny Penny', cursive", "'Kablammo', cursive"],
+    style: "normal",
+    color: "#ffe36e"
+  },
+  WOW: {
+    families: ["'Bungee', sans-serif", "'Climate Crisis', sans-serif", "'Rubik Glitch', sans-serif"],
+    style: "normal",
+    color: "#ff78a8"
+  },
+  ANGER: {
+    families: ["'Climate Crisis', sans-serif", "'Bungee', sans-serif", "'Rubik Glitch', sans-serif"],
+    style: "normal",
+    color: "#ff3b30"
+  },
+  DISGUST: {
+    families: ["'Rubik Glitch', sans-serif", "'Henny Penny', cursive", "'UnifrakturCook', serif"],
+    style: "normal",
+    color: "#9be564"
+  },
+  FEAR: {
+    families: ["'IM Fell English', serif", "'Rubik Glitch', sans-serif", "'JetBrains Mono', monospace"],
+    style: "italic",
+    color: "#c792ea"
+  },
+  SAD: {
+    families: ["'IM Fell English', serif", "'Fraunces', serif", "'UnifrakturCook', serif"],
+    style: "italic",
+    color: "#a8b4c4"
+  },
+  FOCUS: {
+    families: ["'Fira Sans', sans-serif", "'IBM Plex Mono', monospace", "'JetBrains Mono', monospace"],
+    style: "normal",
+    color: "#ff9f6e"
+  }
+};
+
+const participants = Array.from(document.querySelectorAll(".face-text")).map((element, index) => {
+  const artworkContainer = element.querySelector(".font-artwork");
+  const wordsContainer = element.querySelector(".sentence-words");
+  return {
+    index,
+    element,
+    contentElement: artworkContainer || wordsContainer,
+    hasFace: false,
+    hasHand: false,
+    emotion: "CALM",
+    intensity: 0,
+    emotionScores: {},
+    openness: 0.45,
+    stretchX: 1,
+    crushSquish: 0,
+    landmarks: null,
+    trackCenter: null,
+    pos: { x: index === 0 ? 0.34 : 0.66, y: 0.44 },
+    manuallyPlaced: false,
+    isGrabbed: false,
+    grabHandSlot: undefined,
+    remixCount: 0,
+    writing: false,
+    completed: false,
+    wordCount: 0,
+    timer: undefined,
+    controller: undefined,
+    generationId: 0,
+    error: undefined
+  };
+});
+
 const keepsakes = [];
 
 const handHoldState = [
@@ -73,6 +134,7 @@ const handHoldState = [
 
 let doubleThumbStartTime = 0;
 let doubleThumbTriggered = false;
+let lastCrushTime = 0;
 
 let faceLandmarker;
 let gestureRecognizer;
@@ -85,7 +147,7 @@ let selectedModel;
 let lastCollisionTime = 0;
 
 function showToast(message) {
-  ludicToast.textContent = message;
+  if (ludicToast) ludicToast.textContent = message;
 }
 
 function categoryScore(categories, name) {
@@ -156,7 +218,61 @@ function handOpenness(landmarks) {
   return Math.max(0, Math.min(1, (averageSpread - 0.45) / 0.4));
 }
 
-// 2) Whole-Face Multi-Zone Emotion Detection (Mouth + Cheeks + Nose + Eyes + Brows)
+function drawHandSkeletons(hands) {
+  if (!skeletonCanvas || !skeletonCtx) return;
+
+  const width = skeletonCanvas.clientWidth || window.innerWidth;
+  const height = skeletonCanvas.clientHeight || window.innerHeight;
+  if (skeletonCanvas.width !== width || skeletonCanvas.height !== height) {
+    skeletonCanvas.width = width;
+    skeletonCanvas.height = height;
+  }
+
+  skeletonCtx.clearRect(0, 0, width, height);
+  if (!hands || !hands.length) return;
+
+  hands.forEach((hand, idx) => {
+    const lms = hand.landmarks;
+    if (!lms || lms.length < 21) return;
+
+    const isPinch = handHoldState[idx]?.isPinching;
+    const strokeColor = isPinch
+      ? "#ff78a8"
+      : idx === 0
+        ? "rgba(139, 220, 255, 0.88)"
+        : "rgba(255, 227, 110, 0.88)";
+
+    skeletonCtx.save();
+    skeletonCtx.lineWidth = 2.5;
+    skeletonCtx.strokeStyle = strokeColor;
+    skeletonCtx.shadowColor = strokeColor;
+    skeletonCtx.shadowBlur = 10;
+
+    for (const [startIdx, endIdx] of HAND_CONNECTIONS) {
+      const a = lms[startIdx];
+      const b = lms[endIdx];
+      skeletonCtx.beginPath();
+      skeletonCtx.moveTo((1 - a.x) * width, a.y * height);
+      skeletonCtx.lineTo((1 - b.x) * width, b.y * height);
+      skeletonCtx.stroke();
+    }
+
+    for (let i = 0; i < lms.length; i++) {
+      const pt = lms[i];
+      const x = (1 - pt.x) * width;
+      const y = pt.y * height;
+      const isTip = i === 4 || i === 8 || i === 12 || i === 16 || i === 20;
+
+      skeletonCtx.beginPath();
+      skeletonCtx.arc(x, y, isTip ? 5 : 3.2, 0, Math.PI * 2);
+      skeletonCtx.fillStyle = isTip ? "#ffffff" : strokeColor;
+      skeletonCtx.fill();
+    }
+
+    skeletonCtx.restore();
+  });
+}
+
 function detectEmotion(categories = [], previousScores = {}) {
   const smile = (categoryScore(categories, "mouthSmileLeft") + categoryScore(categories, "mouthSmileRight")) / 2;
   const cheekSquint = (categoryScore(categories, "cheekSquintLeft") + categoryScore(categories, "cheekSquintRight")) / 2;
@@ -174,31 +290,16 @@ function detectEmotion(categories = [], previousScores = {}) {
   const jawOpen = categoryScore(categories, "jawOpen");
   const jawForward = categoryScore(categories, "jawForward");
 
-  // Composite whole-face emotion scores
   const rawScores = {
-    // JOY: Duchenne smile (mouth corners + cheek lift)
     JOY: smile * 0.72 + cheekSquint * 0.38,
-
-    // WOW: Wide eyes + open jaw + raised outer brows
     WOW: eyeWide * 0.45 + jawOpen * 0.4 + browOuterUp * 0.25,
-
-    // ANGER: Requires lower-face tension (pressed lips / jaw thrust / sneer) combined with furrowed brow/squint
     ANGER: (browDown * 0.45 + eyeSquint * 0.2) * (0.4 + Math.min(1, (mouthPress + jawForward + noseSneer) * 1.4)),
-
-    // DISGUST: Mid-face & upper lip (nose wrinkle + upper lip curl) — works even if eyebrows are hidden!
     DISGUST: noseSneer * 0.65 + mouthUpperUp * 0.45 + eyeSquint * 0.15,
-
-    // FEAR: Wide eyes + horizontal lip stretch + inner brow raise
     FEAR: eyeWide * 0.45 + mouthStretch * 0.5 + browInnerUp * 0.3,
-
-    // SAD: Drooping mouth corners + lower lip pull + inner brow raise (not triggered by brows alone)
     SAD: mouthFrown * 0.6 + mouthLowerDown * 0.25 + browInnerUp * 0.35,
-
-    // FOCUS: Squinting eyes + mild brow furrow while mouth stays neutral/relaxed
     FOCUS: (eyeSquint * 0.55 + browDown * 0.4) * Math.max(0, 1 - (smile + mouthFrown + jawOpen) * 1.8)
   };
 
-  // Smooth scores across frames so expressions feel natural and stable
   const smoothed = {};
   const alpha = 0.35;
   for (const key of Object.keys(rawScores)) {
@@ -233,6 +334,60 @@ function detectEmotion(categories = [], previousScores = {}) {
   };
 }
 
+function fontFamilyForIntensity(style, intensity) {
+  const normalizedIntensity = Math.max(0, Math.min(1, intensity));
+  const fontIndex = Math.min(
+    style.families.length - 1,
+    Math.floor(normalizedIntensity * style.families.length)
+  );
+  return style.families[fontIndex];
+}
+
+function parseRgb(colorStr) {
+  if (!colorStr) return [139, 220, 255];
+  if (colorStr.startsWith("#")) {
+    const hex = colorStr.slice(1);
+    return [
+      parseInt(hex.slice(0, 2), 16),
+      parseInt(hex.slice(2, 4), 16),
+      parseInt(hex.slice(4, 6), 16)
+    ];
+  }
+  const match = colorStr.match(/\d+/g);
+  return match ? match.slice(0, 3).map(Number) : [242, 198, 109];
+}
+
+function blendRgb(rgbA, rgbB, ratio = 0.5) {
+  const mixed = rgbA.map((ch, idx) => Math.round(ch + (rgbB[idx] - ch) * ratio));
+  return `rgb(${mixed.join(", ")})`;
+}
+
+// Morph size, blended RGB color, weight, tilt & font on collision for the 1-word specimen
+function morphCollidedElement(containerElement, myEmotion, otherEmotion, morphSeed = 0) {
+  const effectiveOtherEmotion =
+    myEmotion === otherEmotion
+      ? (otherEmotion === "WOW" ? "JOY" : "WOW")
+      : otherEmotion;
+
+  const myStyle = emotionStyles[myEmotion] || emotionStyles.CALM;
+  const otherStyle = emotionStyles[effectiveOtherEmotion] || emotionStyles.WOW;
+  const myColor = parseRgb(myStyle.color);
+  const otherColor = parseRgb(otherStyle.color);
+  const blended = blendRgb(myColor, otherColor, 0.55);
+  const morphedFont = otherStyle.families[morphSeed % otherStyle.families.length];
+
+  const svgText = containerElement.querySelector("svg text, .specimen-word, .typed-word");
+  if (svgText) {
+    svgText.style.transition = "all 0.35s cubic-bezier(0.22, 1, 0.36, 1)";
+    svgText.style.fontFamily = morphedFont;
+    svgText.style.fontStyle = otherStyle.style;
+    svgText.style.fill = blended;
+    svgText.style.color = blended;
+    svgText.style.fontWeight = "800";
+    svgText.style.transform = "scale(1.18) rotate(-2deg)";
+  }
+}
+
 function faceCenter(landmarks) {
   const xs = landmarks.map((point) => point.x);
   const ys = landmarks.map((point) => point.y);
@@ -243,9 +398,19 @@ function faceCenter(landmarks) {
 }
 
 function updateParticipantTypography(participant) {
-  const { element, openness, stretchX, emotion, intensity, landmarks, pos, manuallyPlaced, isGrabbed } = participant;
+  const {
+    element,
+    openness,
+    stretchX,
+    crushSquish,
+    emotion,
+    intensity,
+    landmarks,
+    pos,
+    manuallyPlaced,
+    isGrabbed
+  } = participant;
 
-  // 1) Only auto-follow head if the user has NEVER pinched & placed the text block
   if (!manuallyPlaced && !isGrabbed && landmarks) {
     const center = faceCenter(landmarks);
     const targetX = Math.max(0.18, Math.min(0.82, center.x));
@@ -255,24 +420,31 @@ function updateParticipantTypography(participant) {
   }
 
   const baseScale = (0.84 + intensity * 0.38) * (0.76 + openness * 0.56);
-  const scaleX = baseScale * stretchX;
-  const scaleY = baseScale;
+  const scaleX = baseScale * stretchX * (1 - crushSquish * 0.58);
+  const scaleY = baseScale * (1 + crushSquish * 0.22);
 
   element.style.left = `${pos.x * 100}%`;
   element.style.top = `${pos.y * 100}%`;
-  element.style.setProperty("--ink-contrast", (0.85 + openness * 0.55).toFixed(2));
+  element.style.fontWeight = Math.round(100 + openness * 800);
+  element.style.webkitTextStrokeWidth = `${openness * 2.1}px`;
+  const spacing = (-0.04 + openness * 0.08) + (stretchX - 1) * 0.16 - crushSquish * 0.08;
+  element.style.letterSpacing = `${spacing.toFixed(3)}em`;
   element.style.transform = `translate(-50%, -50%) scale(${scaleX.toFixed(3)}, ${scaleY.toFixed(3)})`;
   element.classList.toggle("is-grabbed", isGrabbed);
 
   const label = element.querySelector(".participant-label");
-  const statusTag = isGrabbed
-    ? " · MOVING"
-    : participant.remixCount > 0
-      ? ` · REMIX #${participant.remixCount}`
-      : manuallyPlaced
-        ? " · PINNED"
-        : "";
-  label.textContent = `P${participant.index + 1} · ${emotion}${statusTag}`;
+  if (label) {
+    const statusTag = crushSquish > 0.15
+      ? " · CRUSHING"
+      : isGrabbed
+        ? " · MOVING"
+        : participant.remixCount > 0
+          ? ` · REMIX #${participant.remixCount}`
+          : manuallyPlaced
+            ? " · PINNED"
+            : "";
+    label.textContent = `P${participant.index + 1} · ${emotion}${statusTag}`;
+  }
 }
 
 function updateKeepsakeTransform(k) {
@@ -282,21 +454,20 @@ function updateKeepsakeTransform(k) {
   k.element.classList.toggle("is-grabbed", k.isGrabbed);
 }
 
-// 3) Unified Collision & Conflict Engine (Two-Person OR Solo Active vs. Keepsake!)
 function resolveAllCollisions() {
   const collidables = [];
 
   for (const p of participants) {
-    if (!p.element.hidden && p.artworkReady) {
+    if (!p.element.hidden && p.wordCount > 0) {
       collidables.push({
         type: "participant",
         ref: p,
         element: p.element,
-        artworkElement: p.artworkElement,
+        contentElement: p.contentElement,
         pos: p.pos,
         emotion: p.emotion,
         intensity: p.intensity,
-        labelPrefix: `P${p.index + 1}`
+        seed: p.remixCount
       });
     }
   }
@@ -306,11 +477,11 @@ function resolveAllCollisions() {
       type: "keepsake",
       ref: k,
       element: k.element,
-      artworkElement: k.artworkElement,
+      contentElement: k.contentElement,
       pos: k.pos,
       emotion: k.emotion,
       intensity: k.intensity,
-      labelPrefix: k.labelPrefix
+      seed: 1
     });
   }
 
@@ -328,8 +499,7 @@ function resolveAllCollisions() {
       const overlapX = Math.min(rA.right, rB.right) - Math.max(rA.left, rB.left);
       const overlapY = Math.min(rA.bottom, rB.bottom) - Math.max(rA.top, rB.top);
 
-      if (overlapX > 16 && overlapY > 16) {
-        // Repel both items smoothly apart
+      if (overlapX > 14 && overlapY > 14) {
         const dx = a.pos.x - b.pos.x;
         const dy = a.pos.y - b.pos.y;
         const dist = Math.hypot(dx, dy) || 0.01;
@@ -339,16 +509,16 @@ function resolveAllCollisions() {
         if (a.type === "participant") a.ref.manuallyPlaced = true;
         if (b.type === "participant") b.ref.manuallyPlaced = true;
 
-        a.pos.x = Math.max(0.12, Math.min(0.88, a.pos.x + nx * 0.04));
-        a.pos.y = Math.max(0.12, Math.min(0.88, a.pos.y + ny * 0.03));
-        b.pos.x = Math.max(0.12, Math.min(0.88, b.pos.x - nx * 0.04));
-        b.pos.y = Math.max(0.12, Math.min(0.88, b.pos.y - ny * 0.03));
+        a.pos.x = Math.max(0.12, Math.min(0.88, a.pos.x + nx * 0.045));
+        a.pos.y = Math.max(0.12, Math.min(0.88, a.pos.y + ny * 0.035));
+        b.pos.x = Math.max(0.12, Math.min(0.88, b.pos.x - nx * 0.045));
+        b.pos.y = Math.max(0.12, Math.min(0.88, b.pos.y - ny * 0.035));
 
         if (a.type === "keepsake") updateKeepsakeTransform(a.ref);
         if (b.type === "keepsake") updateKeepsakeTransform(b.ref);
 
         const now = performance.now();
-        if (now - lastCollisionTime > 950) {
+        if (now - lastCollisionTime > 850) {
           lastCollisionTime = now;
           a.element.classList.remove("is-colliding");
           b.element.classList.remove("is-colliding");
@@ -356,10 +526,10 @@ function resolveAllCollisions() {
           a.element.classList.add("is-colliding");
           b.element.classList.add("is-colliding");
 
-          const conflictTitle = a.type === "keepsake" || b.type === "keepsake"
-            ? `💥 Artwork collision! ${a.emotion} met your past ${b.emotion}`
-            : `💥 P1 & P2 collided! Blending ${a.emotion} × ${b.emotion}`;
-          showToast(conflictTitle);
+          morphCollidedElement(a.contentElement, a.emotion, b.emotion, a.seed);
+          morphCollidedElement(b.contentElement, b.emotion, a.emotion, b.seed);
+
+          showToast(`💥 Collision! Morphed ${a.emotion} × ${b.emotion}`);
         }
       }
     }
@@ -367,18 +537,16 @@ function resolveAllCollisions() {
 }
 
 function stampKeepsake(participant) {
-  if (!participant.artworkReady) {
-    showToast("Wait for your font artwork before keeping it with 👍");
+  if (participant.wordCount === 0) {
+    showToast("Generate a 1-word font first before keeping with 👍");
     return;
   }
 
-  settleArtworkTransition(participant.artworkElement, participant);
   const clone = participant.element.cloneNode(true);
   clone.removeAttribute("id");
   clone.classList.remove("face-text", "is-grabbed", "is-colliding");
   clone.classList.add("keepsake-item");
 
-  // Offset slightly so the next generated text doesn't immediately overlap
   const keptPos = {
     x: Math.max(0.16, Math.min(0.84, participant.pos.x)),
     y: Math.max(0.16, Math.min(0.84, participant.pos.y))
@@ -390,7 +558,7 @@ function stampKeepsake(participant) {
 
   const keepsakeObj = {
     element: clone,
-    artworkElement: clone.querySelector(".font-artwork"),
+    contentElement: clone.querySelector(".font-artwork") || clone.querySelector(".sentence-words"),
     pos: keptPos,
     scale: 0.86,
     emotion: participant.emotion,
@@ -403,22 +571,22 @@ function stampKeepsake(participant) {
   keepsakes.push(keepsakeObj);
 
   resetParticipantSession(participant, false);
-  // Place next active text in a fresh spot so user can collide them if they want!
   participant.pos.x = keptPos.x < 0.5 ? 0.68 : 0.32;
   participant.pos.y = 0.36;
   participant.manuallyPlaced = false;
-  showToast("👍 Font artwork kept! Hold ✋ for a new design, then collide them with 🤏!");
+  showToast(`👍 Kept! Hold ✋ 4s for another word, then collide them with 🤏!`);
 }
 
-function remixParticipant(participant) {
-  if (!participant.artworkReady && !participant.writing) {
-    showToast("Nothing to remix yet — hold ✋ for 4s to summon a font!");
+function crushParticipant(participant) {
+  if (participant.wordCount === 0 && !participant.writing) {
+    showToast("Nothing to crush yet — hold ✋ for 4s to summon a word!");
     return;
   }
 
   participant.remixCount += 1;
+  participant.crushSquish = 0;
   participant.element.classList.add("is-discarding");
-  showToast(`👎 Tough crowd! Remixing P${participant.index + 1} with new attitude…`);
+  showToast(`🙌💥 Crushed P${participant.index + 1}! Generating a fresh 1-word font…`);
 
   setTimeout(() => {
     participant.element.classList.remove("is-discarding");
@@ -426,10 +594,9 @@ function remixParticipant(participant) {
     if (participant.hasFace) {
       void startWritingForParticipant(participant);
     }
-  }, 520);
+  }, 460);
 }
 
-// 4.2) Double Thumbs Up: Complete Interaction & Show Finale Poster
 function finishInteraction() {
   if (isSessionFinished) return;
   isSessionFinished = true;
@@ -437,16 +604,17 @@ function finishInteraction() {
 
   for (const p of participants) {
     if (p.timer) clearTimeout(p.timer);
-    p.timer = undefined;
     p.controller?.abort();
     p.writing = false;
-    p.element.classList.remove("is-generating");
     p.isGrabbed = false;
+    p.crushSquish = 0;
   }
-  for (const cursor of handCursors) cursor.hidden = true;
+  for (const cursor of handCursors) {
+    if (cursor) cursor.hidden = true;
+  }
 
   stage.classList.add("is-finished");
-  finaleOverlay.hidden = false;
+  if (finaleOverlay) finaleOverlay.hidden = false;
   showToast("👍👍 Interaction finished! Your typographic poster is complete.");
   updateControls();
 }
@@ -454,7 +622,7 @@ function finishInteraction() {
 function restartInteraction() {
   isSessionFinished = false;
   stage.classList.remove("is-finished");
-  finaleOverlay.hidden = true;
+  if (finaleOverlay) finaleOverlay.hidden = true;
   doubleThumbStartTime = 0;
   doubleThumbTriggered = false;
   clearAll();
@@ -464,19 +632,13 @@ function resetParticipantSession(participant, hideElement = true) {
   participant.generationId += 1;
   participant.controller?.abort();
   if (participant.timer) clearTimeout(participant.timer);
-  if (participant.artworkTransitionTimer) clearTimeout(participant.artworkTransitionTimer);
   participant.timer = undefined;
-  participant.artworkTransitionTimer = undefined;
-  participant.artworkElement.replaceChildren();
-  participant.artworkElement.classList.remove("is-morphing");
-  participant.artworkReady = false;
-  participant.artworkDesign = undefined;
-  participant.artworkEmotion = undefined;
-  participant.artworkIntensity = 0;
+  participant.contentElement.replaceChildren();
+  participant.wordCount = 0;
   participant.writing = false;
   participant.completed = false;
   participant.error = undefined;
-  participant.element.classList.remove("is-generating");
+  participant.crushSquish = 0;
   if (hideElement) {
     participant.element.hidden = !participant.hasFace;
   }
@@ -490,13 +652,15 @@ function updateControls() {
   const canStart = participants.some((participant) =>
     participant.hasFace && !participant.writing && !participant.completed
   );
-  writeButton.disabled = !modelsReady || !selectedModel || !canStart ||
-    isPaused || isStarting || isSessionFinished;
-  pauseButton.disabled = countActiveWriters() === 0 || isSessionFinished;
-  pauseButton.textContent = isPaused ? "Resume" : "Pause";
+  if (writeButton) writeButton.disabled = !modelsReady || !canStart || isPaused || isStarting || isSessionFinished;
+  if (pauseButton) {
+    pauseButton.disabled = countActiveWriters() === 0 || isSessionFinished;
+    pauseButton.textContent = isPaused ? "Resume" : "Pause";
+  }
 }
 
 function updateStatus(message, ready = false) {
+  if (!llmStatus) return;
   llmStatus.textContent = message;
   llmStatus.classList.toggle("is-ready", ready);
   llmStatus.classList.toggle("is-error", !ready);
@@ -506,6 +670,7 @@ function updateStatus(message, ready = false) {
 }
 
 function updateLiveReadout() {
+  if (!vibeReadout) return;
   const present = participants.filter((participant) => participant.hasFace);
   if (!present.length) {
     vibeReadout.textContent = "Step into frame (up to 2 people)";
@@ -529,8 +694,8 @@ function updateSessionStatus() {
     return;
   }
   if (active) {
-    updateStatus(`Designing font artwork (${active} active)`, true);
-    showToast("✨ Creating your type… Pinch 🤏 to move · 🙌 Width · 👍 Keep · 👍👍 Finish");
+    updateStatus(`Designing 1-word specimen (${active} active)`, true);
+    showToast("✨ Designing 1 word… Pinch 🤏 to move · 🙌💥 Crush · 👍 Keep");
     return;
   }
 
@@ -541,17 +706,15 @@ function updateSessionStatus() {
     return;
   }
   if (completed) {
-    updateStatus("Font artwork ready · 👍 Keep · 👎 Remix · 👍👍 Finish", true);
-    showToast("Font ready! 👍 Keep & layer · 👎 Remix · 👍👍 Finish");
+    updateStatus("1-word specimen ready · 🙌💥 Crush · 👍 Keep · 👍👍 Finish", true);
+    showToast("Done! Squeeze 🙌 between hands to crush · 👍 Keep · 👍👍 Finish");
   }
 }
 
 async function checkOllama() {
-  const model = modelInput.value.trim();
-  selectedModel = undefined;
+  const model = modelInput ? modelInput.value.trim() : "";
   if (!model) {
     updateStatus("Enter a local model name in ⚙ Studio");
-    updateControls();
     return false;
   }
 
@@ -566,428 +729,148 @@ async function checkOllama() {
     if (!installedModel) {
       selectedModel = undefined;
       const available = models.map((m) => m.name).join(", ") || "none";
-      updateStatus(`Vision model "${model}" missing (installed: ${available})`);
+      updateStatus(`Model "${model}" missing (installed: ${available})`);
       return false;
     }
 
     selectedModel = installedModel.name;
-    const detailsResponse = await fetch("/api/ollama/api/show", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ model: selectedModel })
-    });
-    if (!detailsResponse.ok) throw new Error(`Ollama model details returned ${detailsResponse.status}`);
-    const details = await detailsResponse.json();
-    if (Array.isArray(details.capabilities) && !details.capabilities.includes("vision")) {
-      const incapableModel = selectedModel;
-      selectedModel = undefined;
-      updateStatus(`"${incapableModel}" cannot read images · choose a vision model such as llava`);
-      return false;
-    }
-
     updateStatus(`Local vision model ready · ${selectedModel}`, true);
     return true;
   } catch (error) {
-    selectedModel = undefined;
-    updateStatus("Local Ollama unavailable · start Ollama and choose a vision model");
-    console.error("Could not connect to the local Ollama vision model:", error);
+    updateStatus("Ollama offline · using local 1-word specimen fallback");
+    console.warn("Ollama service unreachable:", error);
     return false;
-  } finally {
-    updateControls();
   }
 }
 
-function buildArtworkPrompt(participant, mood) {
-  const faceX = Math.round((participant.trackCenter?.x ?? 0.5) * 100);
-  const previousArtwork = participant.artworkDesign
-    ? `Keep continuity with the previous design: ${JSON.stringify(participant.artworkDesign)}. Evolve it subtly.`
-    : "";
-  const remixInstruction = participant.remixCount > 0
-    ? `This is remix ${participant.remixCount}. Make a bold, playful new interpretation rather than repeating the previous design.`
-    : "";
-  return [
-    "You are an imaginative type designer creating a distinctive font-art direction from the attached live camera frame.",
-    `Focus on person ${participant.index + 1}, whose face is near ${faceX}% across the mirrored preview. Look at their visible expression and visible clothing: colors, silhouette, material and patterns. Do not identify them or infer sensitive personal traits. Expression is only a visual cue, not proof of inner feelings.`,
-    `Their current visible expression is ${mood.emotion.toLowerCase()} (estimated intensity ${mood.intensity.toFixed(2)}).`,
-    "Invent surprising visual associations from their outfit and expression. Make an exciting, highly expressive type design, not a basic font. Explore dramatic serif contrast, flared or slab serifs, blackletter, unusual glyphs, tilted baselines, tight or expansive tracking, layered outlines, and bold color. Make deliberate, coherent choices rather than applying every effect.",
-    `Choose exactly one positive or neutral English word that fits the visual vibe. It must come from this safe word list; do not invent other words: ${safeFontWords.join(", ")}. Never use insults, profanity, slurs, sexual terms, or words judging the person.`,
-    `Choose a short, safe artwork title from this list: ${safeDesignTitles.join(", ")}.`,
-    `Choose a distinctive supporting glyph pair from: ${glyphSets.join(", ")}.`,
-    "Return only a compact JSON font-design object. Choose serif style hairline, flared, slab, blackletter, or none; weight 400–900; angle -12 to 12 degrees; letterSpacing -12 to 24. Also set family, two hex colors, texture, safe direction title, safe word, glyph pair, and italic. No markdown.",
-    remixInstruction,
-    previousArtwork
-  ].filter(Boolean).join(" ");
-}
-
-function captureCameraFrame() {
-  if (!video.videoWidth || !video.videoHeight) {
-    throw new Error("The camera frame is not ready yet");
-  }
-  const scale = Math.min(1, 512 / video.videoWidth);
+function captureWebcamBase64() {
+  if (!video || !video.videoWidth || !video.videoHeight) return null;
   const canvas = document.createElement("canvas");
-  canvas.width = Math.round(video.videoWidth * scale);
-  canvas.height = Math.round(video.videoHeight * scale);
-  const context = canvas.getContext("2d");
-  if (!context) throw new Error("Could not prepare the local camera frame");
-  context.translate(canvas.width, 0);
-  context.scale(-1, 1);
-  context.drawImage(video, 0, 0, canvas.width, canvas.height);
-  return canvas.toDataURL("image/jpeg", 0.68).split(",")[1];
+  canvas.width = 384;
+  canvas.height = Math.round((video.videoHeight / video.videoWidth) * 384);
+  const ctx = canvas.getContext("2d");
+  ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+  return canvas.toDataURL("image/jpeg", 0.72).split(",")[1];
 }
 
-const fontFamilies = {
-  editorial: '"Bodoni Moda", "DM Serif Display", serif',
-  gothic: '"UnifrakturCook", "DM Serif Display", serif',
-  street: '"Bungee", "Space Grotesk", sans-serif',
-  glitch: '"Rubik Glitch", "Climate Crisis", sans-serif',
-  playful: '"Climate Crisis", "Space Grotesk", sans-serif',
-  mono: '"IBM Plex Mono", monospace'
-};
-const serifFamilies = {
-  hairline: '"Bodoni Moda", "DM Serif Display", serif',
-  flared: '"DM Serif Display", "Bodoni Moda", serif',
-  slab: '"Roboto Slab", "DM Serif Display", serif',
-  blackletter: '"UnifrakturCook", "DM Serif Display", serif',
-  none: undefined
-};
-const safeFontWords = [
-  "Radiant", "Unbound", "Velvet", "Electric", "Bloom", "Orbit", "Brave", "Luminous",
-  "Rebel", "Daring", "Golden", "Serene", "Magnetic", "Vivid", "Wonder", "Grace",
-  "Dreamer", "Flourish", "Wildflower", "Resonance", "Maverick", "Curious", "Limitless",
-  "Stellar", "Fearless", "Creative", "Bold", "Kind", "Free", "Glow", "Momentum"
-];
-const safeDesignTitles = [
-  "Velvet Orbit", "Electric Bloom", "Golden Static", "Soft Thunder", "Moonlit Mosaic",
-  "Neon Orchard", "Silver Current", "Wildflower Frequency", "Copper Daydream", "Prism Drift",
-  "Quiet Voltage", "Frosted Velvet", "Lunar Current", "Sunlit Static", "Stellar Thread",
-  "Amber Echo", "Satin Meteor", "Lucid Spark", "Astral Bloom", "Rose Quartz Rhythm",
-  "Velvet Frequency", "Midnight Circuit"
-];
-const glyphSets = ["Æ Ø", "ß Æ", "Ж Ω", "Þ Ø", "Å Œ", "Ω Δ", "ƒ ø", "Œ æ"];
-const artworkTextures = new Set(["clean", "distressed", "ornate", "electric", "etched"]);
-const serifStyles = new Set(Object.keys(serifFamilies));
-const svgNamespace = "http://www.w3.org/2000/svg";
-const fontDesignFormat = {
-  type: "object",
-  properties: {
-    family: { type: "string", enum: Object.keys(fontFamilies) },
-    primary: { type: "string", pattern: "^#[0-9a-fA-F]{6}$" },
-    accent: { type: "string", pattern: "^#[0-9a-fA-F]{6}$" },
-    texture: { type: "string", enum: [...artworkTextures] },
-    direction: { type: "string", enum: safeDesignTitles },
-    word: { type: "string", enum: safeFontWords },
-    glyphs: { type: "string", enum: glyphSets },
-    serif: { type: "string", enum: [...serifStyles] },
-    weight: { type: "integer", minimum: 400, maximum: 900 },
-    angle: { type: "integer", minimum: -12, maximum: 12 },
-    letterSpacing: { type: "integer", minimum: -12, maximum: 24 },
-    italic: { type: "boolean" }
-  },
-  required: [
-    "family", "primary", "accent", "texture", "direction", "word", "glyphs",
-    "serif", "weight", "angle", "letterSpacing", "italic"
-  ],
-  additionalProperties: false
-};
-
-function parseFontDesign(responseText) {
-  const start = responseText.indexOf("{");
-  const end = responseText.lastIndexOf("}");
-  if (start < 0 || end <= start) {
-    throw new Error("The local model returned no JSON font design");
-  }
-
-  let design;
-  try {
-    design = JSON.parse(responseText.slice(start, end + 1));
-  } catch {
-    throw new Error("The local model returned invalid JSON for the font design");
-  }
-
-  if (!design || typeof design !== "object" || Array.isArray(design) ||
-      !fontFamilies[design.family] ||
-      !/^#[\da-f]{6}$/iu.test(design.primary) ||
-      !/^#[\da-f]{6}$/iu.test(design.accent) ||
-      !artworkTextures.has(design.texture) ||
-      typeof design.word !== "string" ||
-      !safeFontWords.some((word) => word.toLowerCase() === design.word.toLowerCase()) ||
-      !glyphSets.includes(design.glyphs) ||
-      !serifStyles.has(design.serif) ||
-      typeof design.direction !== "string" ||
-      !safeDesignTitles.some((title) => title.toLowerCase() === design.direction.toLowerCase()) ||
-      !Number.isFinite(design.weight) ||
-      !Number.isInteger(design.angle) ||
-      !Number.isInteger(design.letterSpacing) ||
-      typeof design.italic !== "boolean") {
-    throw new Error("The local model returned an incomplete font design");
-  }
-
-  const direction = safeDesignTitles.find((title) =>
-    title.toLowerCase() === design.direction.toLowerCase()
-  );
-  const word = safeFontWords.find((safeWord) =>
-    safeWord.toLowerCase() === design.word.toLowerCase()
-  );
-
-  return {
-    family: design.family,
-    primary: design.primary,
-    accent: design.accent,
-    texture: design.texture,
-    word,
-    glyphs: design.glyphs,
-    serif: design.serif,
-    direction,
-    weight: Math.max(400, Math.min(900, Math.round(design.weight))),
-    angle: Math.max(-12, Math.min(12, design.angle)),
-    letterSpacing: Math.max(-12, Math.min(24, design.letterSpacing)),
-    italic: design.italic
-  };
+// Extract strictly ONE single word from model output
+function sanitizeSingleWord(rawText, fallbackWord) {
+  const cleaned = (rawText || "")
+    .replace(/[^A-Za-z\s-]/g, " ")
+    .trim()
+    .split(/\s+/)[0] || fallbackWord;
+  const singleWord = cleaned.replace(/[^A-Za-z-]/g, "").toUpperCase();
+  return singleWord.slice(0, 14) || fallbackWord;
 }
 
-function createSvgElement(name, attributes = {}, text) {
-  const element = document.createElementNS(svgNamespace, name);
-  for (const [attribute, value] of Object.entries(attributes)) {
-    element.setAttribute(attribute, String(value));
-  }
-  if (text !== undefined) element.textContent = text;
-  return element;
+function renderSingleWordSpecimen(participant, wordText) {
+  const strictWord = sanitizeSingleWord(wordText, "ALIVE").split(/\s+/)[0];
+  const style = emotionStyles[participant.emotion] || emotionStyles.CALM;
+  const font = fontFamilyForIntensity(style, participant.intensity);
+  const ns = "http://www.w3.org/2000/svg";
+
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 640 220");
+  svg.classList.add("font-specimen-svg");
+
+  const text = document.createElementNS(ns, "text");
+  text.setAttribute("x", "50%");
+  text.setAttribute("y", "56%");
+  text.setAttribute("text-anchor", "middle");
+  text.setAttribute("dominant-baseline", "middle");
+  text.setAttribute("fill", style.color);
+  text.setAttribute("font-size", "94");
+  text.classList.add("specimen-word");
+  text.style.fontFamily = font;
+  text.style.fontStyle = style.style;
+  text.textContent = strictWord;
+
+  svg.appendChild(text);
+  participant.contentElement.replaceChildren(svg);
+  participant.wordCount = SINGLE_WORD_LIMIT;
 }
 
-function renderFontSpecimen(design) {
-  const svg = createSvgElement("svg", {
-    xmlns: svgNamespace,
-    width: 900,
-    height: 600,
-    viewBox: "0 0 900 600"
-  });
-  const defs = createSvgElement("defs");
-  const gradient = createSvgElement("linearGradient", { id: "ink", x1: "0", y1: "0", x2: "1", y2: "1" });
-  gradient.append(
-    createSvgElement("stop", { offset: "0%", "stop-color": design.primary }),
-    createSvgElement("stop", { offset: "100%", "stop-color": design.accent })
-  );
-  defs.append(gradient);
-  svg.append(defs);
-
-  const family = serifFamilies[design.serif] ?? fontFamilies[design.family];
-  const sharedText = {
-    "text-anchor": "middle",
-    "font-family": family,
-    "font-weight": design.weight,
-    "font-style": design.italic ? "italic" : "normal"
+async function generateSingleWordSpecimen(participant, sessionId) {
+  const fallbackWords = {
+    CALM: "SERENE",
+    JOY: "RADIANT",
+    WOW: "ELECTRIC",
+    ANGER: "FEROCIOUS",
+    DISGUST: "VISCERAL",
+    FEAR: "TREMOR",
+    SAD: "MELANCHOLY",
+    FOCUS: "PRECISION"
   };
 
-  svg.append(
-    createSvgElement("rect", {
-      x: 38, y: 38, width: 824, height: 524, rx: design.texture === "ornate" ? 4 : 28,
-      fill: "none", stroke: design.accent, "stroke-width": design.texture === "etched" ? 2 : 1,
-      opacity: 0.72
-    }),
-    createSvgElement("circle", { cx: 450, cy: 272, r: 184, fill: "none", stroke: design.primary, "stroke-width": 1, opacity: 0.18 }),
-    createSvgElement("path", {
-      d: "M95 105h72 M733 495h72 M104 480l28-28 M768 120l28-28",
-      fill: "none", stroke: design.accent, "stroke-width": 4, "stroke-linecap": "round", opacity: 0.8
-    })
-  );
-
-  if (design.texture === "distressed" || design.texture === "electric") {
-    svg.append(
-      createSvgElement("path", {
-        d: design.texture === "distressed"
-          ? "M166 204l88-14 M618 336l106-19 M316 366l52-9"
-          : "M178 306l34-24 18 10 27-35 M654 239l28-19 18 12 23-31",
-        fill: "none", stroke: design.accent, "stroke-width": 5, "stroke-linecap": "square", opacity: 0.75
-      })
-    );
-  } else if (design.texture === "ornate") {
-    svg.append(
-      createSvgElement("circle", { cx: 450, cy: 260, r: 202, fill: "none", stroke: design.accent, "stroke-width": 2, opacity: 0.5 }),
-      createSvgElement("circle", { cx: 450, cy: 260, r: 212, fill: "none", stroke: design.primary, "stroke-width": 1, opacity: 0.35 })
-    );
-  } else if (design.texture === "etched") {
-    for (let x = 170; x <= 730; x += 28) {
-      svg.append(createSvgElement("line", {
-        x1: x, y1: 500, x2: x + 12, y2: 488,
-        stroke: design.accent, "stroke-width": 1, opacity: 0.45
-      }));
-    }
-  }
-
-  if (design.family === "glitch") {
-    svg.append(
-      createSvgElement("text", {
-        ...sharedText, x: 442, y: 300, "font-size": 190,
-        fill: design.accent, opacity: 0.7
-      }, design.word.toUpperCase()),
-      createSvgElement("text", {
-        ...sharedText, x: 458, y: 300, "font-size": 190,
-        fill: design.primary, opacity: 0.6
-      }, design.word.toUpperCase())
-    );
-  }
-
-  const wordAttributes = {
-    ...sharedText,
-    x: 450, y: 300, "font-size": design.word.length > 9 ? 145 : design.word.length > 6 ? 178 : 220,
-    fill: "url(#ink)", stroke: design.texture === "etched" ? design.accent : "none",
-    "stroke-width": design.texture === "etched" ? 2 : 0,
-    "paint-order": "stroke fill", "letter-spacing": design.letterSpacing,
-    textLength: 690, lengthAdjust: "spacingAndGlyphs"
-  };
-  if (design.angle) wordAttributes.transform = `rotate(${design.angle} 450 280)`;
-
-  svg.append(
-    createSvgElement("text", wordAttributes, design.word.toUpperCase()),
-    createSvgElement("text", {
-      ...sharedText, x: 450, y: 394, "font-size": 36,
-      fill: design.accent, "letter-spacing": design.family === "mono" ? 5 : 2,
-      textLength: 650, lengthAdjust: "spacingAndGlyphs"
-    }, `Aa Bb  ·  ${design.glyphs}  ·  0123`),
-    createSvgElement("line", {
-      x1: 330, y1: 438, x2: 570, y2: 438,
-      stroke: design.primary, "stroke-width": 2, opacity: 0.75
-    }),
-    createSvgElement("text", {
-      x: 450, y: 486, "text-anchor": "middle",
-      "font-family": '"Space Grotesk", sans-serif',
-      "font-size": 19, "font-weight": 600,
-      fill: design.accent, "letter-spacing": 4
-    }, design.direction.toUpperCase())
-  );
-
-  return svg;
-}
-
-function settleArtworkTransition(artworkElement, participant) {
-  const incoming = artworkElement.querySelector(".font-artwork-image.is-incoming");
-  if (participant?.artworkTransitionTimer) clearTimeout(participant.artworkTransitionTimer);
-  if (incoming) {
-    for (const image of artworkElement.querySelectorAll(".font-artwork-image")) {
-      if (image !== incoming) image.remove();
-    }
-    incoming.classList.remove("is-incoming");
-    incoming.classList.add("is-current");
-  }
-  artworkElement.classList.remove("is-morphing");
-  if (participant) participant.artworkTransitionTimer = undefined;
-}
-
-function showArtwork(participant, design, mood) {
-  const artworkImage = renderFontSpecimen(design);
-  artworkImage.classList.add("font-artwork-image");
-  artworkImage.setAttribute("role", "img");
-  artworkImage.setAttribute(
-    "aria-label",
-    `Original ${design.word} font specimen (${design.direction}), inspired by a ${mood.emotion.toLowerCase()} expression`
-  );
-
-  settleArtworkTransition(participant.artworkElement, participant);
-  const current = participant.artworkElement.querySelector(".font-artwork-image");
-  if (!current) {
-    artworkImage.classList.add("is-current");
-    participant.artworkElement.append(artworkImage);
-  } else {
-    artworkImage.classList.add("is-incoming");
-    participant.artworkElement.append(artworkImage);
-    requestAnimationFrame(() => participant.artworkElement.classList.add("is-morphing"));
-    participant.artworkTransitionTimer = setTimeout(
-      () => settleArtworkTransition(participant.artworkElement, participant),
-      ARTWORK_TRANSITION_MS
-    );
-  }
-
-  participant.artworkDesign = design;
-  participant.artworkEmotion = mood.emotion;
-  participant.artworkIntensity = mood.intensity;
-  participant.artworkReady = true;
-  participant.element.classList.remove("is-generating");
-}
-
-function queueArtworkMorph(participant) {
-  if (!participant.artworkReady || isPaused || isSessionFinished) return;
-  const changed = participant.emotion !== participant.artworkEmotion ||
-    Math.abs(participant.intensity - participant.artworkIntensity) >= 0.24;
-  if (!changed || participant.writing || participant.timer) return;
-
-  participant.timer = setTimeout(() => {
-    participant.timer = undefined;
-    if (isPaused || isSessionFinished || participant.writing) return;
-    const stillChanged = participant.emotion !== participant.artworkEmotion ||
-      Math.abs(participant.intensity - participant.artworkIntensity) >= 0.24;
-    if (!stillChanged) return;
-    participant.writing = true;
-    participant.error = undefined;
-    participant.element.classList.add("is-generating");
-    void generateArtwork(participant, participant.generationId);
+  const fallbackWord = fallbackWords[participant.emotion] || "ALIVE";
+  const ollamaOk = await checkOllama();
+  if (!ollamaOk) {
+    renderSingleWordSpecimen(participant, fallbackWord);
+    participant.writing = false;
+    participant.completed = true;
     updateControls();
     updateSessionStatus();
-  }, ARTWORK_MORPH_DELAY_MS);
-}
+    return;
+  }
 
-async function generateArtwork(participant, sessionId) {
   const controller = new AbortController();
   participant.controller = controller;
-  const mood = { emotion: participant.emotion, intensity: participant.intensity };
+  const imageBase64 = captureWebcamBase64();
+  const prompt = [
+    `Look at the person in this frame showing a ${participant.emotion.toLowerCase()} expression.`,
+    "Choose ONLY ONE single English word (1 word total, no spaces, no sentences, no punctuation) that captures their visual vibe.",
+    "Reply with that single word only."
+  ].join(" ");
+
   try {
-    const cameraImage = captureCameraFrame();
+    const payload = {
+      model: selectedModel ?? modelInput.value.trim(),
+      prompt,
+      stream: false,
+      options: { num_predict: 8, temperature: 0.85 }
+    };
+    if (imageBase64) payload.images = [imageBase64];
+
     const response = await fetch("/api/ollama/api/generate", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       signal: controller.signal,
-      body: JSON.stringify({
-        model: selectedModel ?? modelInput.value.trim(),
-        prompt: buildArtworkPrompt(participant, mood),
-        images: [cameraImage],
-        format: fontDesignFormat,
-        stream: false,
-        options: {
-          num_predict: 192,
-          repeat_penalty: 1.15,
-          temperature: 0.78
-        }
-      })
+      body: JSON.stringify(payload)
     });
 
-    if (!response.ok) {
-      throw new Error(`Ollama returned ${response.status}: ${await response.text()}`);
-    }
-    const payload = await response.json();
-    if (payload.error) throw new Error(payload.error);
+    if (!response.ok) throw new Error(`Ollama returned ${response.status}`);
+    const data = await response.json();
     if (participant.generationId !== sessionId) return;
-    if (typeof payload.response !== "string") {
-      throw new Error("Ollama returned no font design");
-    }
-    showArtwork(participant, parseFontDesign(payload.response), mood);
+
+    const singleWord = sanitizeSingleWord(data.response, fallbackWord);
+    renderSingleWordSpecimen(participant, singleWord);
   } catch (error) {
     if (error.name !== "AbortError" && participant.generationId === sessionId) {
-      participant.error = error.message || "Font image generation failed";
+      renderSingleWordSpecimen(participant, fallbackWord);
     }
   } finally {
-    if (participant.controller === controller) participant.controller = undefined;
     if (participant.generationId === sessionId) {
       participant.writing = false;
-      participant.completed = participant.artworkReady;
-      participant.element.classList.remove("is-generating");
+      participant.completed = true;
+      participant.controller = undefined;
       updateControls();
       updateSessionStatus();
-      if (!participant.error) queueArtworkMorph(participant);
     }
   }
 }
 
 async function startWritingForParticipant(participant) {
   if (!modelsReady || !participant.hasFace || participant.writing || isPaused || isSessionFinished) return;
-  showToast(`Designing a font from P${participant.index + 1}'s vibe…`);
-  if (!await checkOllama()) return;
+  showToast(`Summoning 1-word specimen for P${participant.index + 1} (${participant.emotion})…`);
 
   participant.generationId += 1;
+  participant.wordCount = 0;
   participant.error = undefined;
   participant.completed = false;
   participant.writing = true;
   participant.element.hidden = false;
-  participant.element.classList.add("is-generating");
-  void generateArtwork(participant, participant.generationId);
+
+  void generateSingleWordSpecimen(participant, participant.generationId);
   updateControls();
   updateSessionStatus();
 }
@@ -999,19 +882,11 @@ async function startWritingAll() {
   if (!modelsReady || !targets.length || isPaused || isStarting || isSessionFinished) return;
   isStarting = true;
   updateControls();
-  showToast("Reading your look and designing custom fonts…");
+  showToast("Summoning 1-word specimens…");
   try {
-    if (!await checkOllama()) return;
     for (const participant of targets) {
-      participant.generationId += 1;
-      participant.error = undefined;
-      participant.completed = false;
-      participant.writing = true;
-      participant.element.hidden = false;
-      participant.element.classList.add("is-generating");
-      void generateArtwork(participant, participant.generationId);
+      await startWritingForParticipant(participant);
     }
-    updateSessionStatus();
   } finally {
     isStarting = false;
     updateControls();
@@ -1021,32 +896,23 @@ async function startWritingAll() {
 function togglePause() {
   if (isSessionFinished) return;
   isPaused = !isPaused;
-  if (isPaused) {
-    for (const participant of participants) {
-      if (participant.timer) clearTimeout(participant.timer);
-      participant.timer = undefined;
-    }
-  } else {
-    for (const participant of participants) {
-      queueArtworkMorph(participant);
-    }
-  }
   updateControls();
   updateSessionStatus();
 }
 
 function clearAll() {
   isPaused = false;
-  keepsakeLayer.replaceChildren();
+  if (keepsakeLayer) keepsakeLayer.replaceChildren();
   keepsakes.length = 0;
   for (const participant of participants) {
     resetParticipantSession(participant, true);
     participant.manuallyPlaced = false;
     participant.remixCount = 0;
     participant.stretchX = 1;
+    participant.crushSquish = 0;
   }
   updateStatus("Stage cleared", true);
-  showToast("Stage cleared · Hold ✋ for 4s to start");
+  showToast("Stage cleared · Hold ✋ for 4s to summon a 1-word font");
   updateControls();
 }
 
@@ -1087,7 +953,11 @@ function updateHandCursorAndGestures(hands, detectedFaceCount) {
   if (isSessionFinished) return;
   const now = performance.now();
 
-  // Check for 4.2: Double Thumbs Up (both hands showing Thumb_Up simultaneously)
+  for (const p of participants) {
+    p.crushSquish *= 0.72;
+    if (p.crushSquish < 0.02) p.crushSquish = 0;
+  }
+
   const bothThumbsUp = hands.length === 2 &&
     hands[0].gesture === "Thumb_Up" &&
     hands[1].gesture === "Thumb_Up";
@@ -1101,6 +971,7 @@ function updateHandCursorAndGestures(hands, detectedFaceCount) {
 
     for (let i = 0; i < 2; i++) {
       const cursor = handCursors[i];
+      if (!cursor) continue;
       cursor.hidden = false;
       cursor.style.left = `${hands[i].center.x * 100}%`;
       cursor.style.top = `${hands[i].center.y * 100}%`;
@@ -1120,19 +991,41 @@ function updateHandCursorAndGestures(hands, detectedFaceCount) {
     doubleThumbTriggered = false;
   }
 
-  // Check for 4.1: Two-hand horizontal spread (when 1 person uses both hands to widen/narrow text)
   const twoHandsInFrame = hands.length === 2 && detectedFaceCount <= 1;
   const anyHandPinching = hands.some((h, idx) => updatePinchState(h, idx, now));
+  let isCrushingNow = false;
 
   if (twoHandsInFrame && !anyHandPinching &&
-      hands[0].gesture !== "Thumb_Up" && hands[0].gesture !== "Thumb_Down" &&
-      hands[1].gesture !== "Thumb_Up" && hands[1].gesture !== "Thumb_Down") {
+      hands[0].gesture !== "Thumb_Up" && hands[1].gesture !== "Thumb_Up") {
     const spanX = Math.abs(hands[0].center.x - hands[1].center.x);
-    // Map horizontal span (0.12 -> 0.72) to stretchX (0.62 narrow -> 1.75 wide)
-    const targetStretch = Math.max(0.62, Math.min(1.75, 0.45 + spanX * 1.85));
-    const activePerson = participants.find((p) => p.hasFace) ?? participants[0];
-    if (activePerson) {
-      activePerson.stretchX += (targetStretch - activePerson.stretchX) * 0.25;
+    const spanY = Math.abs(hands[0].center.y - hands[1].center.y);
+    const midX = (hands[0].center.x + hands[1].center.x) / 2;
+    const midY = (hands[0].center.y + hands[1].center.y) / 2;
+
+    const targetBlock = participants.find((p) =>
+      !p.element.hidden &&
+      (p.wordCount > 0 || p.writing) &&
+      Math.hypot(midX - p.pos.x, midY - p.pos.y) < CRUSH_PROXIMITY
+    );
+
+    if (targetBlock && spanX < CRUSH_ENGAGE_SPAN && spanY < 0.24) {
+      isCrushingNow = true;
+      const squishRatio = Math.max(
+        0,
+        Math.min(1, (CRUSH_ENGAGE_SPAN - spanX) / (CRUSH_ENGAGE_SPAN - CRUSH_TRIGGER_SPAN))
+      );
+      targetBlock.crushSquish = squishRatio;
+
+      if (spanX <= CRUSH_TRIGGER_SPAN && now - lastCrushTime > CRUSH_COOLDOWN_MS) {
+        lastCrushTime = now;
+        crushParticipant(targetBlock);
+      }
+    } else if (spanX >= CRUSH_ENGAGE_SPAN) {
+      const targetStretch = Math.max(0.75, Math.min(1.75, 0.45 + spanX * 1.85));
+      const activePerson = participants.find((p) => p.hasFace) ?? participants[0];
+      if (activePerson) {
+        activePerson.stretchX += (targetStretch - activePerson.stretchX) * 0.25;
+      }
     }
   }
 
@@ -1142,12 +1035,11 @@ function updateHandCursorAndGestures(hands, detectedFaceCount) {
     const hold = handHoldState[i];
 
     if (!hand) {
-      cursor.hidden = true;
+      if (cursor) cursor.hidden = true;
       if (now - hold.lastSeenTime > FLICKER_GRACE_MS) {
         hold.gesture = null;
         hold.triggered = false;
       }
-      // Ensure anything grabbed by this missing hand is released cleanly
       for (const p of participants) {
         if (p.grabHandSlot === i) {
           p.isGrabbed = false;
@@ -1163,20 +1055,32 @@ function updateHandCursorAndGestures(hands, detectedFaceCount) {
       continue;
     }
 
-    cursor.hidden = false;
+    if (cursor) cursor.hidden = false;
     const pinching = hold.isPinching;
     const activePoint = pinching ? pinchMidpoint(hand.landmarks) : hand.center;
-    cursor.style.left = `${activePoint.x * 100}%`;
-    cursor.style.top = `${activePoint.y * 100}%`;
+    if (cursor) {
+      cursor.style.left = `${activePoint.x * 100}%`;
+      cursor.style.top = `${activePoint.y * 100}%`;
+    }
 
-    const badge = cursor.querySelector(".hand-badge");
-    const ringFill = cursor.querySelector(".progress-ring-fill");
+    const badge = cursor?.querySelector(".hand-badge");
+    const ringFill = cursor?.querySelector(".progress-ring-fill");
+
+    if (isCrushingNow) {
+      hold.gesture = null;
+      hold.triggered = false;
+      if (badge) badge.textContent = "💥";
+      if (ringFill) {
+        ringFill.style.stroke = "#ff78a8";
+        ringFill.style.strokeDashoffset = RING_CIRCUMFERENCE;
+      }
+      continue;
+    }
 
     const openness = handOpenness(hand.landmarks) ?? 0;
     const isPalmOpen =
       !pinching &&
       !isClosedFist(hand.landmarks) &&
-      hand.gesture !== "Thumb_Down" &&
       hand.gesture !== "Thumb_Up" &&
       (hand.gesture === "Open_Palm" || openness > 0.72);
 
@@ -1186,13 +1090,11 @@ function updateHandCursorAndGestures(hands, detectedFaceCount) {
         ? "Open_Palm"
         : hand.gesture;
 
-    // 1 & 3) Pinch & Drag active text OR keepsake text (releases cleanly when fingers open!)
     if (pinching) {
-      badge.textContent = "🤏";
-      ringFill.style.strokeDashoffset = RING_CIRCUMFERENCE;
+      if (badge) badge.textContent = "🤏";
+      if (ringFill) ringFill.style.strokeDashoffset = RING_CIRCUMFERENCE;
       hold.gesture = null;
 
-      // Check if this hand slot is already holding a participant block or a keepsake
       let grabbedItem =
         participants.find((p) => p.isGrabbed && p.grabHandSlot === i) ??
         keepsakes.find((k) => k.isGrabbed && k.grabHandSlot === i);
@@ -1228,7 +1130,6 @@ function updateHandCursorAndGestures(hands, detectedFaceCount) {
       }
       continue;
     } else {
-      // Cleanly drop whatever this hand was holding so it stays still where left
       for (const p of participants) {
         if (p.grabHandSlot === i) {
           p.isGrabbed = false;
@@ -1248,7 +1149,6 @@ function updateHandCursorAndGestures(hands, detectedFaceCount) {
     const owner = participants.find((p) => p.hand?.slotIndex === i) ?? participants.find((p) => p.hasFace);
     const isHoldable =
       (effectiveGesture === "Open_Palm" && owner && !owner.writing && !owner.completed) ||
-      effectiveGesture === "Thumb_Down" ||
       effectiveGesture === "Thumb_Up";
 
     if (isHoldable) {
@@ -1262,29 +1162,24 @@ function updateHandCursorAndGestures(hands, detectedFaceCount) {
       const requiredMs = effectiveGesture === "Open_Palm" ? SUMMON_HOLD_MS : JUDGE_HOLD_MS;
       const elapsed = now - hold.startTime;
       const progress = Math.min(1, elapsed / requiredMs);
-      ringFill.style.strokeDashoffset = RING_CIRCUMFERENCE * (1 - progress);
+      if (ringFill) ringFill.style.strokeDashoffset = RING_CIRCUMFERENCE * (1 - progress);
 
       if (effectiveGesture === "Open_Palm") {
-        badge.textContent = "✋";
-        ringFill.style.stroke = "#f2c66d";
+        if (badge) badge.textContent = "✋";
+        if (ringFill) ringFill.style.stroke = "#f2c66d";
         if (!hold.triggered) {
           const secsLeft = Math.max(0.1, (requiredMs - elapsed) / 1000).toFixed(1);
           showToast(`Hold ✋ steady… ${secsLeft}s`);
         }
-      } else if (effectiveGesture === "Thumb_Down") {
-        badge.textContent = "👎";
-        ringFill.style.stroke = "#ff78a8";
       } else if (effectiveGesture === "Thumb_Up") {
-        badge.textContent = "👍";
-        ringFill.style.stroke = "#a8d3aa";
+        if (badge) badge.textContent = "👍";
+        if (ringFill) ringFill.style.stroke = "#a8d3aa";
       }
 
       if (progress >= 1 && !hold.triggered) {
         hold.triggered = true;
         if (effectiveGesture === "Open_Palm" && owner) {
           void startWritingForParticipant(owner);
-        } else if (effectiveGesture === "Thumb_Down" && owner) {
-          remixParticipant(owner);
         } else if (effectiveGesture === "Thumb_Up" && owner) {
           stampKeepsake(owner);
         }
@@ -1295,12 +1190,14 @@ function updateHandCursorAndGestures(hands, detectedFaceCount) {
       }
       hold.gesture = null;
       hold.triggered = false;
-      ringFill.style.strokeDashoffset = RING_CIRCUMFERENCE;
-      badge.textContent =
-        twoHandsInFrame ? "🙌" :
-        effectiveGesture === "Closed_Fist" ? "✊" :
-        effectiveGesture === "Open_Palm" ? "🖐️" :
-        effectiveGesture === "Victory" ? "✌️" : "✦";
+      if (ringFill) ringFill.style.strokeDashoffset = RING_CIRCUMFERENCE;
+      if (badge) {
+        badge.textContent =
+          twoHandsInFrame ? "🙌" :
+          effectiveGesture === "Closed_Fist" ? "✊" :
+          effectiveGesture === "Open_Palm" ? "🖐️" :
+          effectiveGesture === "Victory" ? "✌️" : "✦";
+      }
     }
   }
 }
@@ -1356,12 +1253,9 @@ function assignFaceParticipants(faces) {
 }
 
 async function setupAI() {
-  vibeReadout.textContent = "Requesting webcam access…";
-  updateStatus("Waiting for camera permission…", true);
+  if (vibeReadout) vibeReadout.textContent = "Loading face & hand tracking…";
+  updateStatus("Checking local Ollama vision model…", true);
   try {
-    await startCamera();
-    vibeReadout.textContent = "Camera connected · loading face and hand tracking…";
-
     const vision = await FilesetResolver.forVisionTasks(
       "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.3/wasm"
     );
@@ -1387,56 +1281,23 @@ async function setupAI() {
 
     modelsReady = true;
     updateControls();
-    updateStatus("Face and hand tracking ready · checking local vision model…", true);
-    requestAnimationFrame(predictWebcam);
-    void checkOllama();
+    await checkOllama();
+    await startCamera();
   } catch (error) {
-    for (const track of video.srcObject?.getTracks() ?? []) track.stop();
-    video.srcObject = null;
-    const message = error.message || "An unknown setup error occurred";
-    vibeReadout.textContent = `Setup failed: ${message}`;
-    updateStatus(`Camera/tracking setup failed: ${message}`);
-    console.error("Could not initialize the camera and tracking:", error);
+    if (vibeReadout) vibeReadout.textContent = `Tracking setup failed: ${error.message}`;
+    console.error("Could not initialize face and hand tracking:", error);
   }
 }
 
 async function startCamera() {
-  if (!navigator.mediaDevices?.getUserMedia) {
-    throw new Error("Camera access requires HTTPS or localhost in a supported browser");
-  }
-
-  let stream;
+  if (vibeReadout) vibeReadout.textContent = "Requesting camera access…";
   try {
-    stream = await navigator.mediaDevices.getUserMedia({
-      video: { facingMode: "user" },
-      audio: false
-    });
+    const stream = await navigator.mediaDevices.getUserMedia({ video: true });
+    video.srcObject = stream;
+    video.addEventListener("loadeddata", predictWebcam, { once: true });
   } catch (error) {
-    if (error.name === "NotAllowedError" || error.name === "PermissionDeniedError") {
-      throw new Error("Camera permission was denied. Allow camera access in browser site settings, then reload");
-    }
-    if (error.name === "NotFoundError" || error.name === "DevicesNotFoundError") {
-      throw new Error("No camera was found. Connect a camera and reload");
-    }
-    if (error.name === "NotReadableError" || error.name === "TrackStartError") {
-      throw new Error("The camera is busy or unavailable. Close other apps using it and reload");
-    }
-    throw new Error(`Could not access the camera: ${error.message}`);
-  }
-
-  video.srcObject = stream;
-  try {
-    await video.play();
-    if (video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) {
-      await new Promise((resolve, reject) => {
-        video.addEventListener("loadeddata", resolve, { once: true });
-        video.addEventListener("error", () => reject(new Error("The camera stream could not be played")), { once: true });
-      });
-    }
-  } catch (error) {
-    for (const track of stream.getTracks()) track.stop();
-    video.srcObject = null;
-    throw error;
+    if (vibeReadout) vibeReadout.textContent = `Camera unavailable: ${error.message}`;
+    console.error("Could not start the webcam:", error);
   }
 }
 
@@ -1470,17 +1331,17 @@ function predictWebcam() {
       if (!visibleParticipants.has(participant)) {
         participant.hasFace = false;
         participant.landmarks = null;
-        participant.element.hidden = !participant.artworkReady && !participant.writing;
+        participant.element.hidden = participant.wordCount === 0;
       }
     }
 
     const detectedHands = matchHandsToFaces(gestureResults, faces);
+    drawHandSkeletons(detectedHands);
     updateHandCursorAndGestures(detectedHands, faces.length);
 
     for (const participant of participants) {
       const hand = participant.hand;
       participant.hasHand = Boolean(hand);
-      // Only update openness if hand is NOT pinching and NOT using two-hand width stretch
       const slotIndex = hand?.slotIndex;
       const isPinchActive = slotIndex !== undefined && handHoldState[slotIndex]?.isPinching;
       const isTwoHandMode = detectedHands.length === 2 && faces.length <= 1;
@@ -1495,7 +1356,6 @@ function predictWebcam() {
       if (!participant.element.hidden) {
         updateParticipantTypography(participant);
       }
-      if (participant.hasFace) queueArtworkMorph(participant);
     }
 
     if (!isSessionFinished) {
@@ -1510,11 +1370,13 @@ function predictWebcam() {
   requestAnimationFrame(predictWebcam);
 }
 
-drawerToggle.addEventListener("click", () => {
-  const isOpen = !studioDrawer.hidden;
-  studioDrawer.hidden = isOpen;
-  drawerToggle.setAttribute("aria-expanded", String(!isOpen));
-});
+if (drawerToggle && studioDrawer) {
+  drawerToggle.addEventListener("click", () => {
+    const isOpen = !studioDrawer.hidden;
+    studioDrawer.hidden = isOpen;
+    drawerToggle.setAttribute("aria-expanded", String(!isOpen));
+  });
+}
 
 window.addEventListener("keydown", (event) => {
   if (event.code === "Space" && document.activeElement?.tagName !== "INPUT") {
@@ -1523,10 +1385,10 @@ window.addEventListener("keydown", (event) => {
   }
 });
 
-writeButton.addEventListener("click", startWritingAll);
-pauseButton.addEventListener("click", togglePause);
-clearButton.addEventListener("click", clearAll);
-restartButton.addEventListener("click", restartInteraction);
-modelInput.addEventListener("change", checkOllama);
+if (writeButton) writeButton.addEventListener("click", startWritingAll);
+if (pauseButton) pauseButton.addEventListener("click", togglePause);
+if (clearButton) clearButton.addEventListener("click", clearAll);
+if (restartButton) restartButton.addEventListener("click", restartInteraction);
+if (modelInput) modelInput.addEventListener("change", checkOllama);
 
 setupAI();

@@ -8,25 +8,31 @@
     <link rel="stylesheet" href="/src/style.css" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=Bodoni+Moda:opsz,wght@6..96,400;700;900&family=Bungee&family=Climate+Crisis&family=DM+Serif+Display&family=IBM+Plex+Mono:wght@400;700&family=Roboto+Slab:wght@400;700;900&family=Rubik+Glitch&family=Space+Grotesk:wght@400;500;600;700&family=UnifrakturCook:wght@700&display=swap" rel="stylesheet" />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Bodoni+Moda:ital,opsz,wght@0,6..96,400..900;1,6..96,400..900&family=Bungee&family=Climate+Crisis&family=DM+Serif+Display:ital@0;1&family=Fira+Sans:ital,wght@0,200..900;1,200..900&family=Fraunces:ital,opsz,wght@0,9..144,200..900;1,9..144,200..900&family=Henny+Penny&family=IBM+Plex+Mono:ital,wght@0,300..700;1,300..700&family=IM+Fell+English:ital@0;1&family=JetBrains+Mono:ital,wght@0,200..800;1,200..800&family=Kablammo&family=Mountains+of+Christmas:wght@400;700&family=Roboto+Slab:wght@400..900&family=Rubik+Glitch&family=Space+Grotesk:wght@400;500;600;700&family=UnifrakturCook:wght@700&display=swap"
+      rel="stylesheet"
+    />
   </head>
   <body>
     <main id="stage" aria-label="Interactive Ludic Typography Stage">
       <video id="webcam" autoplay playsinline muted></video>
       <div class="stage-vignette" aria-hidden="true"></div>
 
-      <!-- Keepsake layer for Thumb_Up stamped font artwork -->
-      <div id="keepsake-layer" aria-label="Saved font artwork"></div>
+      <!-- Keepsake layer for Thumb_Up stamped typography -->
+      <div id="keepsake-layer" aria-label="Saved keepsake typography"></div>
 
-      <!-- Active participant floating font artwork -->
-      <div id="participant-one" class="face-text" aria-live="polite" aria-label="Person one generated font artwork" hidden>
+      <!-- 21-point Hand Skeleton Overlay -->
+      <canvas id="hand-skeleton-canvas" aria-hidden="true"></canvas>
+
+      <!-- Active participant floating typography blocks -->
+      <div id="participant-one" class="face-text" aria-live="polite" aria-label="Person one typography" hidden>
         <span class="participant-label">P1 · CALM</span>
-        <div class="font-artwork"></div>
+        <div class="sentence-words"></div>
       </div>
 
-      <div id="participant-two" class="face-text" aria-live="polite" aria-label="Person two generated font artwork" hidden>
+      <div id="participant-two" class="face-text" aria-live="polite" aria-label="Person two typography" hidden>
         <span class="participant-label">P2 · CALM</span>
-        <div class="font-artwork"></div>
+        <div class="sentence-words"></div>
       </div>
 
       <!-- Diegetic Hand Cursors with Hold Progress Rings -->
@@ -51,7 +57,7 @@
         <div class="finale-card">
           <p class="finale-eyebrow">👍👍 SESSION COMPLETE · YOUR EMOTIONAL POSTER</p>
           <h2>Interaction Finished</h2>
-          <p class="finale-sub">Your expression, style and gestures shaped this typographic artefact.</p>
+          <p class="finale-sub">Your expressions and gestures shaped this typographic artefact.</p>
           <button id="restart-button" class="primary-button" type="button">Start New Session ↺</button>
         </div>
       </section>
@@ -62,7 +68,7 @@
           <span class="live-dot"></span>
           <h1>.typomo <span>play</span></h1>
         </div>
-        <div id="ludic-toast" class="ludic-toast" role="status">Hold ✋ for 4s to create your font</div>
+        <div id="ludic-toast" class="ludic-toast" role="status">Hold ✋ for 4s to summon type</div>
         <button id="drawer-toggle" class="icon-pill" type="button" aria-expanded="false" aria-controls="studio-drawer">
           ⚙ Studio
         </button>
@@ -72,15 +78,14 @@
       <aside id="studio-drawer" class="studio-drawer" hidden>
         <div class="drawer-row">
           <label class="model-control" for="model-name">
-            <span>LOCAL OLLAMA VISION MODEL</span>
-            <input id="model-name" type="text" value="llava" autocomplete="off" spellcheck="false" />
+            <span>LOCAL OLLAMA MODEL</span>
+            <input id="model-name" type="text" value="llava:latest" autocomplete="off" spellcheck="false" />
           </label>
-          <span id="llm-status" role="status">Checking local vision model…</span>
-          <span class="setup-hint">Requires a local vision model, such as llava (`ollama pull llava`). Camera frames stay on your machine.</span>
+          <span id="llm-status" role="status">Checking local Ollama model…</span>
         </div>
 
         <div class="action-buttons">
-          <button id="write-button" class="primary-button" type="button" disabled>Create my font ✨</button>
+          <button id="write-button" class="primary-button" type="button" disabled>Start writing ↗</button>
           <button id="pause-button" class="secondary-button" type="button" disabled>Pause</button>
           <button id="clear-button" class="secondary-button" type="button">Clear all</button>
         </div>
@@ -89,13 +94,13 @@
       <!-- Bottom Diegetic Gesture Legend & Live Vibe Readout -->
       <footer class="hud-bottom">
         <div class="gesture-pills" aria-label="Gesture controls">
-          <span class="g-pill"><strong>✋ 4s</strong> Create a font</span>
-          <span class="g-pill"><strong>🤏 Pinch</strong> Move &amp; Drop</span>
+          <span class="g-pill"><strong>✋ 4s</strong> Summon</span>
+          <span class="g-pill"><strong>🤏</strong> Pinch &amp; Drop</span>
           <span class="g-pill"><strong>🖐️/✊</strong> Weight</span>
           <span class="g-pill"><strong>🙌 ↔</strong> Width</span>
-          <span class="g-pill"><strong>👍</strong> Keep &amp; Layer</span>
-          <span class="g-pill"><strong>👎</strong> Remix</span>
-          <span class="g-pill"><strong>💥</strong> Collide &amp; Merge</span>
+          <span class="g-pill"><strong>🙌💥</strong> Crush</span>
+          <span class="g-pill"><strong>👍</strong> Keep</span>
+          <span class="g-pill"><strong>💥</strong> Collide</span>
           <span class="g-pill"><strong>👍👍</strong> Finish</span>
         </div>
         <div id="vibe-readout">Loading face and hand tracking…</div>
