@@ -19,8 +19,8 @@ const handCursors = [
   document.getElementById("hand-cursor-1")
 ];
 
-const MAX_WORDS = 20;
-const WORD_INTERVAL_MS = 1400;
+const ARTWORK_MORPH_DELAY_MS = 1500;
+const ARTWORK_TRANSITION_MS = 900;
 
 // Hold durations (in ms)
 const SUMMON_HOLD_MS = 4000;
@@ -33,54 +33,10 @@ const PINCH_RELEASE_THRESHOLD = 0.074;
 const PINCH_COOLDOWN_MS = 300;
 const RING_CIRCUMFERENCE = 2 * Math.PI * 26;
 
-// 8-emotion typographic & color palette
-const emotionStyles = {
-  CALM: {
-    families: ["'DM Serif Display', serif", "'Fraunces', serif", "'Bodoni Moda', serif"],
-    style: "italic",
-    color: "#8bdcff"
-  },
-  JOY: {
-    families: ["'Mountains of Christmas', cursive", "'Henny Penny', cursive", "'Kablammo', cursive"],
-    style: "normal",
-    color: "#ffe36e"
-  },
-  WOW: {
-    families: ["'Bungee', sans-serif", "'Climate Crisis', sans-serif", "'Rubik Glitch', sans-serif"],
-    style: "normal",
-    color: "#ff78a8"
-  },
-  ANGER: {
-    families: ["'Climate Crisis', sans-serif", "'Bungee', sans-serif", "'Rubik Glitch', sans-serif"],
-    style: "normal",
-    color: "#ff3b30"
-  },
-  DISGUST: {
-    families: ["'Rubik Glitch', sans-serif", "'Henny Penny', cursive", "'UnifrakturCook', serif"],
-    style: "normal",
-    color: "#9be564"
-  },
-  FEAR: {
-    families: ["'IM Fell English', serif", "'Rubik Glitch', sans-serif", "'JetBrains Mono', monospace"],
-    style: "italic",
-    color: "#c792ea"
-  },
-  SAD: {
-    families: ["'IM Fell English', serif", "'Fraunces', serif", "'UnifrakturCook', serif"],
-    style: "italic",
-    color: "#a8b4c4"
-  },
-  FOCUS: {
-    families: ["'Fira Sans', sans-serif", "'IBM Plex Mono', monospace", "'JetBrains Mono', monospace"],
-    style: "normal",
-    color: "#ff9f6e"
-  }
-};
-
 const participants = Array.from(document.querySelectorAll(".face-text")).map((element, index) => ({
   index,
   element,
-  wordsElement: element.querySelector(".sentence-words"),
+  artworkElement: element.querySelector(".font-artwork"),
   hasFace: false,
   hasHand: false,
   emotion: "CALM",
@@ -97,12 +53,13 @@ const participants = Array.from(document.querySelectorAll(".face-text")).map((el
   remixCount: 0,
   writing: false,
   completed: false,
-  wordQueue: [],
-  wordCount: 0,
   timer: undefined,
+  artworkTransitionTimer: undefined,
   controller: undefined,
   generationId: 0,
-  generationDone: false,
+  artworkReady: false,
+  artworkEmotion: undefined,
+  artworkIntensity: 0,
   error: undefined
 }));
 
@@ -276,23 +233,6 @@ function detectEmotion(categories = [], previousScores = {}) {
   };
 }
 
-function fontFamilyForIntensity(style, intensity) {
-  const normalizedIntensity = Math.max(0, Math.min(1, intensity));
-  const fontIndex = Math.min(
-    style.families.length - 1,
-    Math.floor(normalizedIntensity * style.families.length)
-  );
-  return style.families[fontIndex];
-}
-
-function applyEmotionStyle(word, emotion, intensity) {
-  const style = emotionStyles[emotion] || emotionStyles.CALM;
-  word.dataset.emotion = emotion;
-  word.style.fontFamily = fontFamilyForIntensity(style, intensity);
-  word.style.fontStyle = style.style;
-  word.style.color = style.color;
-}
-
 function faceCenter(landmarks) {
   const xs = landmarks.map((point) => point.x);
   const ys = landmarks.map((point) => point.y);
@@ -320,11 +260,7 @@ function updateParticipantTypography(participant) {
 
   element.style.left = `${pos.x * 100}%`;
   element.style.top = `${pos.y * 100}%`;
-  element.style.fontWeight = Math.round(100 + openness * 800);
-  element.style.webkitTextStrokeWidth = `${openness * 2.1}px`;
-  // Combine hand openness and two-hand stretch into letterSpacing
-  const spacing = (-0.04 + openness * 0.08) + (stretchX - 1) * 0.16;
-  element.style.letterSpacing = `${spacing.toFixed(3)}em`;
+  element.style.setProperty("--ink-contrast", (0.85 + openness * 0.55).toFixed(2));
   element.style.transform = `translate(-50%, -50%) scale(${scaleX.toFixed(3)}, ${scaleY.toFixed(3)})`;
   element.classList.toggle("is-grabbed", isGrabbed);
 
@@ -351,12 +287,12 @@ function resolveAllCollisions() {
   const collidables = [];
 
   for (const p of participants) {
-    if (!p.element.hidden && p.wordCount > 0) {
+    if (!p.element.hidden && p.artworkReady) {
       collidables.push({
         type: "participant",
         ref: p,
         element: p.element,
-        wordsElement: p.wordsElement,
+        artworkElement: p.artworkElement,
         pos: p.pos,
         emotion: p.emotion,
         intensity: p.intensity,
@@ -370,7 +306,7 @@ function resolveAllCollisions() {
       type: "keepsake",
       ref: k,
       element: k.element,
-      wordsElement: k.wordsElement,
+      artworkElement: k.artworkElement,
       pos: k.pos,
       emotion: k.emotion,
       intensity: k.intensity,
@@ -420,29 +356,9 @@ function resolveAllCollisions() {
           a.element.classList.add("is-colliding");
           b.element.classList.add("is-colliding");
 
-          // Cross-pollinate fonts, colors & swap a couple of words between the colliding texts!
-          const wordsA = Array.from(a.wordsElement.querySelectorAll(".typed-word"));
-          const wordsB = Array.from(b.wordsElement.querySelectorAll(".typed-word"));
-
-          wordsA.forEach((word, idx) => {
-            if (idx % 2 === 1) applyEmotionStyle(word, b.emotion, Math.max(0.65, b.intensity));
-          });
-          wordsB.forEach((word, idx) => {
-            if (idx % 2 === 0) applyEmotionStyle(word, a.emotion, Math.max(0.65, a.intensity));
-          });
-
-          // Swap 2 words between them so they literally merge/conflict semantically too!
-          if (wordsA.length >= 4 && wordsB.length >= 4) {
-            const idxA = Math.floor(wordsA.length / 2);
-            const idxB = Math.floor(wordsB.length / 2);
-            const tempText = wordsA[idxA].textContent;
-            wordsA[idxA].textContent = wordsB[idxB].textContent;
-            wordsB[idxB].textContent = tempText;
-          }
-
           const conflictTitle = a.type === "keepsake" || b.type === "keepsake"
-            ? `💥 Conflict & Merge! ${a.emotion} collided with your past ${b.emotion}`
-            : `💥 P1 & P2 collided! Merged ${a.emotion} × ${b.emotion}`;
+            ? `💥 Artwork collision! ${a.emotion} met your past ${b.emotion}`
+            : `💥 P1 & P2 collided! Blending ${a.emotion} × ${b.emotion}`;
           showToast(conflictTitle);
         }
       }
@@ -451,11 +367,12 @@ function resolveAllCollisions() {
 }
 
 function stampKeepsake(participant) {
-  if (participant.wordCount === 0) {
-    showToast("Generate some words first before keeping with 👍");
+  if (!participant.artworkReady) {
+    showToast("Wait for your font artwork before keeping it with 👍");
     return;
   }
 
+  settleArtworkTransition(participant.artworkElement, participant);
   const clone = participant.element.cloneNode(true);
   clone.removeAttribute("id");
   clone.classList.remove("face-text", "is-grabbed", "is-colliding");
@@ -473,7 +390,7 @@ function stampKeepsake(participant) {
 
   const keepsakeObj = {
     element: clone,
-    wordsElement: clone.querySelector(".sentence-words"),
+    artworkElement: clone.querySelector(".font-artwork"),
     pos: keptPos,
     scale: 0.86,
     emotion: participant.emotion,
@@ -490,12 +407,12 @@ function stampKeepsake(participant) {
   participant.pos.x = keptPos.x < 0.5 ? 0.68 : 0.32;
   participant.pos.y = 0.36;
   participant.manuallyPlaced = false;
-  showToast(`👍 Kept! Hold ✋ 4s for another sentence, then collide them with 🤏!`);
+  showToast("👍 Font artwork kept! Hold ✋ for a new design, then collide them with 🤏!");
 }
 
 function remixParticipant(participant) {
-  if (participant.wordCount === 0 && !participant.writing) {
-    showToast("Nothing to remix yet — hold ✋ for 4s to summon!");
+  if (!participant.artworkReady && !participant.writing) {
+    showToast("Nothing to remix yet — hold ✋ for 4s to summon a font!");
     return;
   }
 
@@ -520,8 +437,10 @@ function finishInteraction() {
 
   for (const p of participants) {
     if (p.timer) clearTimeout(p.timer);
+    p.timer = undefined;
     p.controller?.abort();
     p.writing = false;
+    p.element.classList.remove("is-generating");
     p.isGrabbed = false;
   }
   for (const cursor of handCursors) cursor.hidden = true;
@@ -545,14 +464,19 @@ function resetParticipantSession(participant, hideElement = true) {
   participant.generationId += 1;
   participant.controller?.abort();
   if (participant.timer) clearTimeout(participant.timer);
+  if (participant.artworkTransitionTimer) clearTimeout(participant.artworkTransitionTimer);
   participant.timer = undefined;
-  participant.wordsElement.replaceChildren();
-  participant.wordQueue = [];
-  participant.wordCount = 0;
-  participant.generationDone = false;
+  participant.artworkTransitionTimer = undefined;
+  participant.artworkElement.replaceChildren();
+  participant.artworkElement.classList.remove("is-morphing");
+  participant.artworkReady = false;
+  participant.artworkDesign = undefined;
+  participant.artworkEmotion = undefined;
+  participant.artworkIntensity = 0;
   participant.writing = false;
   participant.completed = false;
   participant.error = undefined;
+  participant.element.classList.remove("is-generating");
   if (hideElement) {
     participant.element.hidden = !participant.hasFace;
   }
@@ -566,7 +490,8 @@ function updateControls() {
   const canStart = participants.some((participant) =>
     participant.hasFace && !participant.writing && !participant.completed
   );
-  writeButton.disabled = !modelsReady || !canStart || isPaused || isStarting || isSessionFinished;
+  writeButton.disabled = !modelsReady || !selectedModel || !canStart ||
+    isPaused || isStarting || isSessionFinished;
   pauseButton.disabled = countActiveWriters() === 0 || isSessionFinished;
   pauseButton.textContent = isPaused ? "Resume" : "Pause";
 }
@@ -604,8 +529,8 @@ function updateSessionStatus() {
     return;
   }
   if (active) {
-    updateStatus(`Streaming live type (${active} active)`, true);
-    showToast("✨ Writing… Pinch 🤏 to move · 🙌 Width · 👍 Keep · 👍👍 Finish");
+    updateStatus(`Designing font artwork (${active} active)`, true);
+    showToast("✨ Creating your type… Pinch 🤏 to move · 🙌 Width · 👍 Keep · 👍👍 Finish");
     return;
   }
 
@@ -616,15 +541,17 @@ function updateSessionStatus() {
     return;
   }
   if (completed) {
-    updateStatus("Sentence complete · 👍 Keep · 👎 Remix · 👍👍 Finish", true);
-    showToast("Done! 👍 Keep & layer · 👎 Remix · 👍👍 Finish");
+    updateStatus("Font artwork ready · 👍 Keep · 👎 Remix · 👍👍 Finish", true);
+    showToast("Font ready! 👍 Keep & layer · 👎 Remix · 👍👍 Finish");
   }
 }
 
 async function checkOllama() {
   const model = modelInput.value.trim();
+  selectedModel = undefined;
   if (!model) {
     updateStatus("Enter a local model name in ⚙ Studio");
+    updateControls();
     return false;
   }
 
@@ -639,105 +566,385 @@ async function checkOllama() {
     if (!installedModel) {
       selectedModel = undefined;
       const available = models.map((m) => m.name).join(", ") || "none";
-      updateStatus(`Model "${model}" missing (installed: ${available})`);
+      updateStatus(`Vision model "${model}" missing (installed: ${available})`);
       return false;
     }
 
     selectedModel = installedModel.name;
-    updateStatus(`Local model ready · ${selectedModel}`, true);
+    const detailsResponse = await fetch("/api/ollama/api/show", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ model: selectedModel })
+    });
+    if (!detailsResponse.ok) throw new Error(`Ollama model details returned ${detailsResponse.status}`);
+    const details = await detailsResponse.json();
+    if (Array.isArray(details.capabilities) && !details.capabilities.includes("vision")) {
+      const incapableModel = selectedModel;
+      selectedModel = undefined;
+      updateStatus(`"${incapableModel}" cannot read images · choose a vision model such as llava`);
+      return false;
+    }
+
+    updateStatus(`Local vision model ready · ${selectedModel}`, true);
     return true;
   } catch (error) {
-    updateStatus("Ollama not reachable · open Ollama app to generate text");
-    console.error("Could not connect to the local Ollama service:", error);
+    selectedModel = undefined;
+    updateStatus("Local Ollama unavailable · start Ollama and choose a vision model");
+    console.error("Could not connect to the local Ollama vision model:", error);
     return false;
+  } finally {
+    updateControls();
   }
 }
 
-function buildPrompt(participant) {
+function buildArtworkPrompt(participant, mood) {
+  const faceX = Math.round((participant.trackCenter?.x ?? 0.5) * 100);
+  const previousArtwork = participant.artworkDesign
+    ? `Keep continuity with the previous design: ${JSON.stringify(participant.artworkDesign)}. Evolve it subtly.`
+    : "";
   const remixInstruction = participant.remixCount > 0
-    ? `The user rejected your previous ${participant.remixCount} attempt(s) with a thumbs-down! Respond with playful theatrical flair, cheeky wit, or bold curiosity to win them over.`
-    : "Speak directly to the person in front of the camera in a playful, expressive, human-like voice.";
-
+    ? `This is remix ${participant.remixCount}. Make a bold, playful new interpretation rather than repeating the previous design.`
+    : "";
   return [
-    "You are a playful typographic AI installation reacting to a person in real time.",
-    "The camera estimates visible facial expression only; do not claim to know their true inner feelings.",
-    `Person ${participant.index + 1} currently shows a ${participant.emotion.toLowerCase()} expression (intensity ${participant.intensity.toFixed(2)}).`,
+    "You are an imaginative type designer creating a distinctive font-art direction from the attached live camera frame.",
+    `Focus on person ${participant.index + 1}, whose face is near ${faceX}% across the mirrored preview. Look at their visible expression and visible clothing: colors, silhouette, material and patterns. Do not identify them or infer sensitive personal traits. Expression is only a visual cue, not proof of inner feelings.`,
+    `Their current visible expression is ${mood.emotion.toLowerCase()} (estimated intensity ${mood.intensity.toFixed(2)}).`,
+    "Invent surprising visual associations from their outfit and expression. Make an exciting, highly expressive type design, not a basic font. Explore dramatic serif contrast, flared or slab serifs, blackletter, unusual glyphs, tilted baselines, tight or expansive tracking, layered outlines, and bold color. Make deliberate, coherent choices rather than applying every effect.",
+    `Choose exactly one positive or neutral English word that fits the visual vibe. It must come from this safe word list; do not invent other words: ${safeFontWords.join(", ")}. Never use insults, profanity, slurs, sexual terms, or words judging the person.`,
+    `Choose a short, safe artwork title from this list: ${safeDesignTitles.join(", ")}.`,
+    `Choose a distinctive supporting glyph pair from: ${glyphSets.join(", ")}.`,
+    "Return only a compact JSON font-design object. Choose serif style hairline, flared, slab, blackletter, or none; weight 400–900; angle -12 to 12 degrees; letterSpacing -12 to 24. Also set family, two hex colors, texture, safe direction title, safe word, glyph pair, and italic. No markdown.",
     remixInstruction,
-    "Write exactly 20 unique English words as one vivid, rhythmic sentence.",
-    "Avoid repeating words. Output only the sentence, with no labels, quotes, numbers, or markdown."
-  ].join(" ");
+    previousArtwork
+  ].filter(Boolean).join(" ");
 }
 
-function queueStreamedWords(participant, sessionId, text) {
-  for (const token of text.split(/\s+/u)) {
-    const word = token.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}'’-]+$/gu, "");
-    if (!word || participant.wordCount + participant.wordQueue.length >= MAX_WORDS) continue;
-    participant.wordQueue.push(word);
+function captureCameraFrame() {
+  if (!video.videoWidth || !video.videoHeight) {
+    throw new Error("The camera frame is not ready yet");
   }
-  scheduleNextWord(participant, sessionId);
+  const scale = Math.min(1, 512 / video.videoWidth);
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.round(video.videoWidth * scale);
+  canvas.height = Math.round(video.videoHeight * scale);
+  const context = canvas.getContext("2d");
+  if (!context) throw new Error("Could not prepare the local camera frame");
+  context.translate(canvas.width, 0);
+  context.scale(-1, 1);
+  context.drawImage(video, 0, 0, canvas.width, canvas.height);
+  return canvas.toDataURL("image/jpeg", 0.68).split(",")[1];
 }
 
-function appendWord(participant, word) {
-  const span = document.createElement("span");
-  span.className = "typed-word";
-  span.textContent = word;
-  applyEmotionStyle(span, participant.emotion, participant.intensity);
-  participant.wordsElement.append(span, document.createTextNode(" "));
-  participant.wordCount += 1;
+const fontFamilies = {
+  editorial: '"Bodoni Moda", "DM Serif Display", serif',
+  gothic: '"UnifrakturCook", "DM Serif Display", serif',
+  street: '"Bungee", "Space Grotesk", sans-serif',
+  glitch: '"Rubik Glitch", "Climate Crisis", sans-serif',
+  playful: '"Climate Crisis", "Space Grotesk", sans-serif',
+  mono: '"IBM Plex Mono", monospace'
+};
+const serifFamilies = {
+  hairline: '"Bodoni Moda", "DM Serif Display", serif',
+  flared: '"DM Serif Display", "Bodoni Moda", serif',
+  slab: '"Roboto Slab", "DM Serif Display", serif',
+  blackletter: '"UnifrakturCook", "DM Serif Display", serif',
+  none: undefined
+};
+const safeFontWords = [
+  "Radiant", "Unbound", "Velvet", "Electric", "Bloom", "Orbit", "Brave", "Luminous",
+  "Rebel", "Daring", "Golden", "Serene", "Magnetic", "Vivid", "Wonder", "Grace",
+  "Dreamer", "Flourish", "Wildflower", "Resonance", "Maverick", "Curious", "Limitless",
+  "Stellar", "Fearless", "Creative", "Bold", "Kind", "Free", "Glow", "Momentum"
+];
+const safeDesignTitles = [
+  "Velvet Orbit", "Electric Bloom", "Golden Static", "Soft Thunder", "Moonlit Mosaic",
+  "Neon Orchard", "Silver Current", "Wildflower Frequency", "Copper Daydream", "Prism Drift",
+  "Quiet Voltage", "Frosted Velvet", "Lunar Current", "Sunlit Static", "Stellar Thread",
+  "Amber Echo", "Satin Meteor", "Lucid Spark", "Astral Bloom", "Rose Quartz Rhythm",
+  "Velvet Frequency", "Midnight Circuit"
+];
+const glyphSets = ["Æ Ø", "ß Æ", "Ж Ω", "Þ Ø", "Å Œ", "Ω Δ", "ƒ ø", "Œ æ"];
+const artworkTextures = new Set(["clean", "distressed", "ornate", "electric", "etched"]);
+const serifStyles = new Set(Object.keys(serifFamilies));
+const svgNamespace = "http://www.w3.org/2000/svg";
+const fontDesignFormat = {
+  type: "object",
+  properties: {
+    family: { type: "string", enum: Object.keys(fontFamilies) },
+    primary: { type: "string", pattern: "^#[0-9a-fA-F]{6}$" },
+    accent: { type: "string", pattern: "^#[0-9a-fA-F]{6}$" },
+    texture: { type: "string", enum: [...artworkTextures] },
+    direction: { type: "string", enum: safeDesignTitles },
+    word: { type: "string", enum: safeFontWords },
+    glyphs: { type: "string", enum: glyphSets },
+    serif: { type: "string", enum: [...serifStyles] },
+    weight: { type: "integer", minimum: 400, maximum: 900 },
+    angle: { type: "integer", minimum: -12, maximum: 12 },
+    letterSpacing: { type: "integer", minimum: -12, maximum: 24 },
+    italic: { type: "boolean" }
+  },
+  required: [
+    "family", "primary", "accent", "texture", "direction", "word", "glyphs",
+    "serif", "weight", "angle", "letterSpacing", "italic"
+  ],
+  additionalProperties: false
+};
+
+function parseFontDesign(responseText) {
+  const start = responseText.indexOf("{");
+  const end = responseText.lastIndexOf("}");
+  if (start < 0 || end <= start) {
+    throw new Error("The local model returned no JSON font design");
+  }
+
+  let design;
+  try {
+    design = JSON.parse(responseText.slice(start, end + 1));
+  } catch {
+    throw new Error("The local model returned invalid JSON for the font design");
+  }
+
+  if (!design || typeof design !== "object" || Array.isArray(design) ||
+      !fontFamilies[design.family] ||
+      !/^#[\da-f]{6}$/iu.test(design.primary) ||
+      !/^#[\da-f]{6}$/iu.test(design.accent) ||
+      !artworkTextures.has(design.texture) ||
+      typeof design.word !== "string" ||
+      !safeFontWords.some((word) => word.toLowerCase() === design.word.toLowerCase()) ||
+      !glyphSets.includes(design.glyphs) ||
+      !serifStyles.has(design.serif) ||
+      typeof design.direction !== "string" ||
+      !safeDesignTitles.some((title) => title.toLowerCase() === design.direction.toLowerCase()) ||
+      !Number.isFinite(design.weight) ||
+      !Number.isInteger(design.angle) ||
+      !Number.isInteger(design.letterSpacing) ||
+      typeof design.italic !== "boolean") {
+    throw new Error("The local model returned an incomplete font design");
+  }
+
+  const direction = safeDesignTitles.find((title) =>
+    title.toLowerCase() === design.direction.toLowerCase()
+  );
+  const word = safeFontWords.find((safeWord) =>
+    safeWord.toLowerCase() === design.word.toLowerCase()
+  );
+
+  return {
+    family: design.family,
+    primary: design.primary,
+    accent: design.accent,
+    texture: design.texture,
+    word,
+    glyphs: design.glyphs,
+    serif: design.serif,
+    direction,
+    weight: Math.max(400, Math.min(900, Math.round(design.weight))),
+    angle: Math.max(-12, Math.min(12, design.angle)),
+    letterSpacing: Math.max(-12, Math.min(24, design.letterSpacing)),
+    italic: design.italic
+  };
 }
 
-function scheduleNextWord(participant, sessionId) {
-  if (participant.timer || isPaused || !participant.writing ||
-      participant.generationId !== sessionId || !participant.wordQueue.length) return;
+function createSvgElement(name, attributes = {}, text) {
+  const element = document.createElementNS(svgNamespace, name);
+  for (const [attribute, value] of Object.entries(attributes)) {
+    element.setAttribute(attribute, String(value));
+  }
+  if (text !== undefined) element.textContent = text;
+  return element;
+}
+
+function renderFontSpecimen(design) {
+  const svg = createSvgElement("svg", {
+    xmlns: svgNamespace,
+    width: 900,
+    height: 600,
+    viewBox: "0 0 900 600"
+  });
+  const defs = createSvgElement("defs");
+  const gradient = createSvgElement("linearGradient", { id: "ink", x1: "0", y1: "0", x2: "1", y2: "1" });
+  gradient.append(
+    createSvgElement("stop", { offset: "0%", "stop-color": design.primary }),
+    createSvgElement("stop", { offset: "100%", "stop-color": design.accent })
+  );
+  defs.append(gradient);
+  svg.append(defs);
+
+  const family = serifFamilies[design.serif] ?? fontFamilies[design.family];
+  const sharedText = {
+    "text-anchor": "middle",
+    "font-family": family,
+    "font-weight": design.weight,
+    "font-style": design.italic ? "italic" : "normal"
+  };
+
+  svg.append(
+    createSvgElement("rect", {
+      x: 38, y: 38, width: 824, height: 524, rx: design.texture === "ornate" ? 4 : 28,
+      fill: "none", stroke: design.accent, "stroke-width": design.texture === "etched" ? 2 : 1,
+      opacity: 0.72
+    }),
+    createSvgElement("circle", { cx: 450, cy: 272, r: 184, fill: "none", stroke: design.primary, "stroke-width": 1, opacity: 0.18 }),
+    createSvgElement("path", {
+      d: "M95 105h72 M733 495h72 M104 480l28-28 M768 120l28-28",
+      fill: "none", stroke: design.accent, "stroke-width": 4, "stroke-linecap": "round", opacity: 0.8
+    })
+  );
+
+  if (design.texture === "distressed" || design.texture === "electric") {
+    svg.append(
+      createSvgElement("path", {
+        d: design.texture === "distressed"
+          ? "M166 204l88-14 M618 336l106-19 M316 366l52-9"
+          : "M178 306l34-24 18 10 27-35 M654 239l28-19 18 12 23-31",
+        fill: "none", stroke: design.accent, "stroke-width": 5, "stroke-linecap": "square", opacity: 0.75
+      })
+    );
+  } else if (design.texture === "ornate") {
+    svg.append(
+      createSvgElement("circle", { cx: 450, cy: 260, r: 202, fill: "none", stroke: design.accent, "stroke-width": 2, opacity: 0.5 }),
+      createSvgElement("circle", { cx: 450, cy: 260, r: 212, fill: "none", stroke: design.primary, "stroke-width": 1, opacity: 0.35 })
+    );
+  } else if (design.texture === "etched") {
+    for (let x = 170; x <= 730; x += 28) {
+      svg.append(createSvgElement("line", {
+        x1: x, y1: 500, x2: x + 12, y2: 488,
+        stroke: design.accent, "stroke-width": 1, opacity: 0.45
+      }));
+    }
+  }
+
+  if (design.family === "glitch") {
+    svg.append(
+      createSvgElement("text", {
+        ...sharedText, x: 442, y: 300, "font-size": 190,
+        fill: design.accent, opacity: 0.7
+      }, design.word.toUpperCase()),
+      createSvgElement("text", {
+        ...sharedText, x: 458, y: 300, "font-size": 190,
+        fill: design.primary, opacity: 0.6
+      }, design.word.toUpperCase())
+    );
+  }
+
+  const wordAttributes = {
+    ...sharedText,
+    x: 450, y: 300, "font-size": design.word.length > 9 ? 145 : design.word.length > 6 ? 178 : 220,
+    fill: "url(#ink)", stroke: design.texture === "etched" ? design.accent : "none",
+    "stroke-width": design.texture === "etched" ? 2 : 0,
+    "paint-order": "stroke fill", "letter-spacing": design.letterSpacing,
+    textLength: 690, lengthAdjust: "spacingAndGlyphs"
+  };
+  if (design.angle) wordAttributes.transform = `rotate(${design.angle} 450 280)`;
+
+  svg.append(
+    createSvgElement("text", wordAttributes, design.word.toUpperCase()),
+    createSvgElement("text", {
+      ...sharedText, x: 450, y: 394, "font-size": 36,
+      fill: design.accent, "letter-spacing": design.family === "mono" ? 5 : 2,
+      textLength: 650, lengthAdjust: "spacingAndGlyphs"
+    }, `Aa Bb  ·  ${design.glyphs}  ·  0123`),
+    createSvgElement("line", {
+      x1: 330, y1: 438, x2: 570, y2: 438,
+      stroke: design.primary, "stroke-width": 2, opacity: 0.75
+    }),
+    createSvgElement("text", {
+      x: 450, y: 486, "text-anchor": "middle",
+      "font-family": '"Space Grotesk", sans-serif',
+      "font-size": 19, "font-weight": 600,
+      fill: design.accent, "letter-spacing": 4
+    }, design.direction.toUpperCase())
+  );
+
+  return svg;
+}
+
+function settleArtworkTransition(artworkElement, participant) {
+  const incoming = artworkElement.querySelector(".font-artwork-image.is-incoming");
+  if (participant?.artworkTransitionTimer) clearTimeout(participant.artworkTransitionTimer);
+  if (incoming) {
+    for (const image of artworkElement.querySelectorAll(".font-artwork-image")) {
+      if (image !== incoming) image.remove();
+    }
+    incoming.classList.remove("is-incoming");
+    incoming.classList.add("is-current");
+  }
+  artworkElement.classList.remove("is-morphing");
+  if (participant) participant.artworkTransitionTimer = undefined;
+}
+
+function showArtwork(participant, design, mood) {
+  const artworkImage = renderFontSpecimen(design);
+  artworkImage.classList.add("font-artwork-image");
+  artworkImage.setAttribute("role", "img");
+  artworkImage.setAttribute(
+    "aria-label",
+    `Original ${design.word} font specimen (${design.direction}), inspired by a ${mood.emotion.toLowerCase()} expression`
+  );
+
+  settleArtworkTransition(participant.artworkElement, participant);
+  const current = participant.artworkElement.querySelector(".font-artwork-image");
+  if (!current) {
+    artworkImage.classList.add("is-current");
+    participant.artworkElement.append(artworkImage);
+  } else {
+    artworkImage.classList.add("is-incoming");
+    participant.artworkElement.append(artworkImage);
+    requestAnimationFrame(() => participant.artworkElement.classList.add("is-morphing"));
+    participant.artworkTransitionTimer = setTimeout(
+      () => settleArtworkTransition(participant.artworkElement, participant),
+      ARTWORK_TRANSITION_MS
+    );
+  }
+
+  participant.artworkDesign = design;
+  participant.artworkEmotion = mood.emotion;
+  participant.artworkIntensity = mood.intensity;
+  participant.artworkReady = true;
+  participant.element.classList.remove("is-generating");
+}
+
+function queueArtworkMorph(participant) {
+  if (!participant.artworkReady || isPaused || isSessionFinished) return;
+  const changed = participant.emotion !== participant.artworkEmotion ||
+    Math.abs(participant.intensity - participant.artworkIntensity) >= 0.24;
+  if (!changed || participant.writing || participant.timer) return;
 
   participant.timer = setTimeout(() => {
     participant.timer = undefined;
-    if (isPaused || !participant.writing || participant.generationId !== sessionId) return;
-
-    appendWord(participant, participant.wordQueue.shift());
-    if (participant.wordCount >= MAX_WORDS) {
-      const lastWord = participant.wordsElement.querySelector(".typed-word:last-of-type");
-      if (lastWord && !/[.!?]$/u.test(lastWord.textContent)) {
-        lastWord.textContent += ".";
-      }
-      participant.writing = false;
-      participant.completed = true;
-      participant.controller?.abort();
-      participant.controller = undefined;
-      updateControls();
-      updateSessionStatus();
-      return;
-    }
-
-    if (participant.generationDone && !participant.wordQueue.length) {
-      participant.writing = false;
-      participant.completed = participant.wordCount > 0;
-      updateControls();
-      updateSessionStatus();
-      return;
-    }
-
-    scheduleNextWord(participant, sessionId);
-  }, WORD_INTERVAL_MS);
+    if (isPaused || isSessionFinished || participant.writing) return;
+    const stillChanged = participant.emotion !== participant.artworkEmotion ||
+      Math.abs(participant.intensity - participant.artworkIntensity) >= 0.24;
+    if (!stillChanged) return;
+    participant.writing = true;
+    participant.error = undefined;
+    participant.element.classList.add("is-generating");
+    void generateArtwork(participant, participant.generationId);
+    updateControls();
+    updateSessionStatus();
+  }, ARTWORK_MORPH_DELAY_MS);
 }
 
-async function generateSentence(participant, sessionId) {
+async function generateArtwork(participant, sessionId) {
   const controller = new AbortController();
   participant.controller = controller;
+  const mood = { emotion: participant.emotion, intensity: participant.intensity };
   try {
+    const cameraImage = captureCameraFrame();
     const response = await fetch("/api/ollama/api/generate", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       signal: controller.signal,
       body: JSON.stringify({
         model: selectedModel ?? modelInput.value.trim(),
-        prompt: buildPrompt(participant),
-        stream: true,
+        prompt: buildArtworkPrompt(participant, mood),
+        images: [cameraImage],
+        format: fontDesignFormat,
+        stream: false,
         options: {
-          num_predict: 96,
-          repeat_penalty: 1.2,
-          repeat_last_n: 64,
-          temperature: 0.85
+          num_predict: 192,
+          repeat_penalty: 1.15,
+          temperature: 0.78
         }
       })
     });
@@ -745,78 +952,42 @@ async function generateSentence(participant, sessionId) {
     if (!response.ok) {
       throw new Error(`Ollama returned ${response.status}: ${await response.text()}`);
     }
-    if (!response.body) throw new Error("Ollama did not return a readable text stream.");
-
-    const reader = response.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = "";
-    let pendingText = "";
-
-    function readLine(line) {
-      if (!line.trim()) return;
-      const payload = JSON.parse(line);
-      if (payload.error) throw new Error(payload.error);
-      if (typeof payload.response !== "string") return;
-      pendingText += payload.response;
-      const parts = pendingText.split(/\s+/u);
-      pendingText = parts.pop() ?? "";
-      queueStreamedWords(participant, sessionId, parts.join(" "));
+    const payload = await response.json();
+    if (payload.error) throw new Error(payload.error);
+    if (participant.generationId !== sessionId) return;
+    if (typeof payload.response !== "string") {
+      throw new Error("Ollama returned no font design");
     }
-
-    try {
-      while (true) {
-        const { value, done } = await reader.read();
-        buffer += decoder.decode(value ?? new Uint8Array(), { stream: !done });
-        const lines = buffer.split("\n");
-        buffer = lines.pop() ?? "";
-        for (const line of lines) readLine(line);
-        if (done) break;
-        if (participant.generationId !== sessionId) {
-          await reader.cancel();
-          return;
-        }
-      }
-
-      if (buffer.trim()) readLine(buffer);
-      if (pendingText.trim()) queueStreamedWords(participant, sessionId, pendingText.trim());
-    } finally {
-      reader.releaseLock();
-    }
+    showArtwork(participant, parseFontDesign(payload.response), mood);
   } catch (error) {
     if (error.name !== "AbortError" && participant.generationId === sessionId) {
-      participant.error = error.message || "Text generation failed";
-      updateSessionStatus();
-      participant.generationDone = true;
-      participant.writing = false;
-      updateControls();
+      participant.error = error.message || "Font image generation failed";
     }
   } finally {
-    if (participant.generationId === sessionId) participant.generationDone = true;
     if (participant.controller === controller) participant.controller = undefined;
-    if (participant.generationId === sessionId && !participant.wordQueue.length &&
-        participant.wordCount < MAX_WORDS) {
+    if (participant.generationId === sessionId) {
       participant.writing = false;
-      participant.completed = participant.wordCount > 0;
+      participant.completed = participant.artworkReady;
+      participant.element.classList.remove("is-generating");
       updateControls();
       updateSessionStatus();
+      if (!participant.error) queueArtworkMorph(participant);
     }
   }
 }
 
 async function startWritingForParticipant(participant) {
   if (!modelsReady || !participant.hasFace || participant.writing || isPaused || isSessionFinished) return;
-  showToast(`Summoning words for P${participant.index + 1} (${participant.emotion})…`);
+  showToast(`Designing a font from P${participant.index + 1}'s vibe…`);
   if (!await checkOllama()) return;
 
   participant.generationId += 1;
-  participant.wordQueue = [];
-  participant.wordCount = 0;
-  participant.generationDone = false;
   participant.error = undefined;
   participant.completed = false;
   participant.writing = true;
   participant.element.hidden = false;
-  void generateSentence(participant, participant.generationId);
+  participant.element.classList.add("is-generating");
+  void generateArtwork(participant, participant.generationId);
   updateControls();
   updateSessionStatus();
 }
@@ -828,19 +999,17 @@ async function startWritingAll() {
   if (!modelsReady || !targets.length || isPaused || isStarting || isSessionFinished) return;
   isStarting = true;
   updateControls();
-  showToast("Summoning words…");
+  showToast("Reading your look and designing custom fonts…");
   try {
     if (!await checkOllama()) return;
     for (const participant of targets) {
       participant.generationId += 1;
-      participant.wordQueue = [];
-      participant.wordCount = 0;
-      participant.generationDone = false;
       participant.error = undefined;
       participant.completed = false;
       participant.writing = true;
       participant.element.hidden = false;
-      void generateSentence(participant, participant.generationId);
+      participant.element.classList.add("is-generating");
+      void generateArtwork(participant, participant.generationId);
     }
     updateSessionStatus();
   } finally {
@@ -859,7 +1028,7 @@ function togglePause() {
     }
   } else {
     for (const participant of participants) {
-      scheduleNextWord(participant, participant.generationId);
+      queueArtworkMorph(participant);
     }
   }
   updateControls();
@@ -1187,9 +1356,12 @@ function assignFaceParticipants(faces) {
 }
 
 async function setupAI() {
-  vibeReadout.textContent = "Loading face & hand tracking…";
-  updateStatus("Checking local Ollama model…", true);
+  vibeReadout.textContent = "Requesting webcam access…";
+  updateStatus("Waiting for camera permission…", true);
   try {
+    await startCamera();
+    vibeReadout.textContent = "Camera connected · loading face and hand tracking…";
+
     const vision = await FilesetResolver.forVisionTasks(
       "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.3/wasm"
     );
@@ -1215,23 +1387,56 @@ async function setupAI() {
 
     modelsReady = true;
     updateControls();
-    await checkOllama();
-    await startCamera();
+    updateStatus("Face and hand tracking ready · checking local vision model…", true);
+    requestAnimationFrame(predictWebcam);
+    void checkOllama();
   } catch (error) {
-    vibeReadout.textContent = `Tracking setup failed: ${error.message}`;
-    console.error("Could not initialize face and hand tracking:", error);
+    for (const track of video.srcObject?.getTracks() ?? []) track.stop();
+    video.srcObject = null;
+    const message = error.message || "An unknown setup error occurred";
+    vibeReadout.textContent = `Setup failed: ${message}`;
+    updateStatus(`Camera/tracking setup failed: ${message}`);
+    console.error("Could not initialize the camera and tracking:", error);
   }
 }
 
 async function startCamera() {
-  vibeReadout.textContent = "Requesting camera access…";
+  if (!navigator.mediaDevices?.getUserMedia) {
+    throw new Error("Camera access requires HTTPS or localhost in a supported browser");
+  }
+
+  let stream;
   try {
-    const stream = await navigator.mediaDevices.getUserMedia({ video: true });
-    video.srcObject = stream;
-    video.addEventListener("loadeddata", predictWebcam, { once: true });
+    stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: "user" },
+      audio: false
+    });
   } catch (error) {
-    vibeReadout.textContent = `Camera unavailable: ${error.message}`;
-    console.error("Could not start the webcam:", error);
+    if (error.name === "NotAllowedError" || error.name === "PermissionDeniedError") {
+      throw new Error("Camera permission was denied. Allow camera access in browser site settings, then reload");
+    }
+    if (error.name === "NotFoundError" || error.name === "DevicesNotFoundError") {
+      throw new Error("No camera was found. Connect a camera and reload");
+    }
+    if (error.name === "NotReadableError" || error.name === "TrackStartError") {
+      throw new Error("The camera is busy or unavailable. Close other apps using it and reload");
+    }
+    throw new Error(`Could not access the camera: ${error.message}`);
+  }
+
+  video.srcObject = stream;
+  try {
+    await video.play();
+    if (video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) {
+      await new Promise((resolve, reject) => {
+        video.addEventListener("loadeddata", resolve, { once: true });
+        video.addEventListener("error", () => reject(new Error("The camera stream could not be played")), { once: true });
+      });
+    }
+  } catch (error) {
+    for (const track of stream.getTracks()) track.stop();
+    video.srcObject = null;
+    throw error;
   }
 }
 
@@ -1265,7 +1470,7 @@ function predictWebcam() {
       if (!visibleParticipants.has(participant)) {
         participant.hasFace = false;
         participant.landmarks = null;
-        participant.element.hidden = participant.wordCount === 0;
+        participant.element.hidden = !participant.artworkReady && !participant.writing;
       }
     }
 
@@ -1290,9 +1495,7 @@ function predictWebcam() {
       if (!participant.element.hidden) {
         updateParticipantTypography(participant);
       }
-      if (participant.writing) {
-        scheduleNextWord(participant, participant.generationId);
-      }
+      if (participant.hasFace) queueArtworkMorph(participant);
     }
 
     if (!isSessionFinished) {
