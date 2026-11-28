@@ -21,18 +21,17 @@ const handCursors = [
   document.getElementById("hand-cursor-1")
 ];
 
-const SINGLE_WORD_LIMIT = 1;
+const POEM_WORD_COUNT = 15;
+const WORD_INTERVAL_MIN_MS = 5000;
+const WORD_INTERVAL_MAX_MS = 10000;
+const POEM_REVISION_INTERVAL_MS = 20000;
+const POEM_GRID_X = [10, 30, 50, 70, 90];
+const POEM_GRID_Y = [24, 51, 78];
 
 // Hold durations (in ms)
 const SUMMON_HOLD_MS = 4000;
 const JUDGE_HOLD_MS = 1200;
 const FLICKER_GRACE_MS = 350;
-
-// Two-hand crush thresholds (normalized screen distance between hands)
-const CRUSH_ENGAGE_SPAN = 0.24;
-const CRUSH_TRIGGER_SPAN = 0.14;
-const CRUSH_PROXIMITY = 0.26;
-const CRUSH_COOLDOWN_MS = 1100;
 
 // Pinch hysteresis: tighter threshold to grab, wider threshold to release cleanly
 const PINCH_GRAB_THRESHOLD = 0.048;
@@ -49,48 +48,140 @@ const HAND_CONNECTIONS = [
   [13, 17], [0, 17], [17, 18], [18, 19], [19, 20]
 ];
 
-// 8-emotion typographic & color palette
+// Expression labels influence the poem and its typographic treatment.
 const emotionStyles = {
-  CALM: {
+  NEUTRAL: {
     families: ["'DM Serif Display', serif", "'Fraunces', serif", "'Bodoni Moda', serif"],
     style: "italic",
-    color: "#8bdcff"
+    color: "#d8d8d4"
+  },
+  CURIOSITY: {
+    families: ["'Fraunces', serif", "'Bodoni Moda', serif", "'IBM Plex Mono', monospace"],
+    style: "italic",
+    color: "#d8d8d4"
+  },
+  CONFUSED: {
+    families: ["'IM Fell English', serif", "'JetBrains Mono', monospace", "'Fraunces', serif"],
+    style: "italic",
+    color: "#d8d8d4"
+  },
+  HAPPY: {
+    families: ["'Fraunces', serif", "'Mountains of Christmas', cursive", "'Henny Penny', cursive"],
+    style: "normal",
+    color: "#d8d8d4"
+  },
+  VERY_HAPPY: {
+    families: ["'Mountains of Christmas', cursive", "'Henny Penny', cursive", "'Kablammo', cursive"],
+    style: "normal",
+    color: "#d8d8d4"
   },
   JOY: {
     families: ["'Mountains of Christmas', cursive", "'Henny Penny', cursive", "'Kablammo', cursive"],
     style: "normal",
-    color: "#ffe36e"
+    color: "#d8d8d4"
+  },
+  SURPRISED: {
+    families: ["'Bungee', sans-serif", "'Climate Crisis', sans-serif", "'Rubik Glitch', sans-serif"],
+    style: "normal",
+    color: "#d8d8d4"
   },
   WOW: {
     families: ["'Bungee', sans-serif", "'Climate Crisis', sans-serif", "'Rubik Glitch', sans-serif"],
     style: "normal",
-    color: "#ff78a8"
+    color: "#d8d8d4"
   },
   ANGER: {
     families: ["'Climate Crisis', sans-serif", "'Bungee', sans-serif", "'Rubik Glitch', sans-serif"],
     style: "normal",
-    color: "#ff3b30"
+    color: "#d8d8d4"
   },
   DISGUST: {
     families: ["'Rubik Glitch', sans-serif", "'Henny Penny', cursive", "'UnifrakturCook', serif"],
     style: "normal",
-    color: "#9be564"
+    color: "#d8d8d4"
   },
   FEAR: {
     families: ["'IM Fell English', serif", "'Rubik Glitch', sans-serif", "'JetBrains Mono', monospace"],
     style: "italic",
-    color: "#c792ea"
+    color: "#d8d8d4"
   },
   SAD: {
     families: ["'IM Fell English', serif", "'Fraunces', serif", "'UnifrakturCook', serif"],
     style: "italic",
-    color: "#a8b4c4"
+    color: "#d8d8d4"
   },
   FOCUS: {
     families: ["'Fira Sans', sans-serif", "'IBM Plex Mono', monospace", "'JetBrains Mono', monospace"],
     style: "normal",
-    color: "#ff9f6e"
+    color: "#d8d8d4"
   }
+};
+
+const typographyEmotions = [
+  "NEUTRAL",
+  "CURIOSITY",
+  "CONFUSED",
+  "HAPPY",
+  "VERY_HAPPY",
+  "SURPRISED",
+  "ANGER",
+  "DISGUST",
+  "FEAR",
+  "SAD",
+  "FOCUS"
+];
+
+const typefaces = {
+  "Bodoni Moda": "'Bodoni Moda', serif",
+  Bungee: "'Bungee', sans-serif",
+  "Climate Crisis": "'Climate Crisis', sans-serif",
+  "DM Serif Display": "'DM Serif Display', serif",
+  "Fira Sans": "'Fira Sans', sans-serif",
+  Fraunces: "'Fraunces', serif",
+  "Henny Penny": "'Henny Penny', cursive",
+  "IBM Plex Mono": "'IBM Plex Mono', monospace",
+  "IM Fell English": "'IM Fell English', serif",
+  "JetBrains Mono": "'JetBrains Mono', monospace",
+  Kablammo: "'Kablammo', cursive",
+  "Mountains of Christmas": "'Mountains of Christmas', cursive",
+  "Roboto Slab": "'Roboto Slab', serif",
+  "Rubik Glitch": "'Rubik Glitch', sans-serif",
+  "Space Grotesk": "'Space Grotesk', sans-serif",
+  UnifrakturCook: "'UnifrakturCook', serif"
+};
+
+const typographyMappingSchema = {
+  type: "object",
+  properties: {
+    weight: { type: "integer", minimum: 300, maximum: 900 },
+    italic: { type: "boolean" },
+    tracking: { type: "number", minimum: -0.1, maximum: 0.2 },
+    width: { type: "number", minimum: 0.7, maximum: 1.35 },
+    height: { type: "number", minimum: 0.7, maximum: 1.35 },
+    size: { type: "number", minimum: 0.75, maximum: 1.4 },
+    lift: { type: "number", minimum: -0.2, maximum: 0.2 },
+    stroke: { type: "number", minimum: 0, maximum: 1.2 },
+    case: { type: "string", enum: ["mixed", "uppercase", "small-caps"] }
+  },
+  required: ["weight", "italic", "tracking", "width", "height", "size", "lift", "stroke", "case"],
+  additionalProperties: false
+};
+
+const typographyProfileSchema = {
+  type: "object",
+  properties: {
+    baseFont: { type: "string", enum: Object.keys(typefaces) },
+    emotions: {
+      type: "object",
+      properties: Object.fromEntries(
+        typographyEmotions.map((emotion) => [emotion, typographyMappingSchema])
+      ),
+      required: typographyEmotions,
+      additionalProperties: false
+    }
+  },
+  required: ["baseFont", "emotions"],
+  additionalProperties: false
 };
 
 const participants = Array.from(document.querySelectorAll(".face-text")).map((element, index) => {
@@ -102,22 +193,26 @@ const participants = Array.from(document.querySelectorAll(".face-text")).map((el
     contentElement: artworkContainer || wordsContainer,
     hasFace: false,
     hasHand: false,
-    emotion: "CALM",
+    emotion: "NEUTRAL",
     intensity: 0,
     emotionScores: {},
-    openness: 0.45,
-    stretchX: 1,
-    crushSquish: 0,
     landmarks: null,
     trackCenter: null,
     pos: { x: index === 0 ? 0.34 : 0.66, y: 0.44 },
     manuallyPlaced: false,
     isGrabbed: false,
     grabHandSlot: undefined,
+    wordGrab: undefined,
     remixCount: 0,
     writing: false,
     completed: false,
     wordCount: 0,
+    wordItems: [],
+    poemWords: [],
+    typographyProfile: undefined,
+    poemStarted: false,
+    nextRevisionAt: 0,
+    revisionInFlight: false,
     timer: undefined,
     controller: undefined,
     generationId: 0,
@@ -134,8 +229,6 @@ const handHoldState = [
 
 let doubleThumbStartTime = 0;
 let doubleThumbTriggered = false;
-let lastCrushTime = 0;
-
 let faceLandmarker;
 let gestureRecognizer;
 let lastVideoTime = -1;
@@ -144,10 +237,15 @@ let isPaused = false;
 let isStarting = false;
 let isSessionFinished = false;
 let selectedModel;
+let ollamaReady = false;
 let lastCollisionTime = 0;
 
 function showToast(message) {
   if (ludicToast) ludicToast.textContent = message;
+}
+
+function emotionName(emotion) {
+  return emotion.replaceAll("_", " ");
 }
 
 function categoryScore(categories, name) {
@@ -291,8 +389,11 @@ function detectEmotion(categories = [], previousScores = {}) {
   const jawForward = categoryScore(categories, "jawForward");
 
   const rawScores = {
-    JOY: smile * 0.72 + cheekSquint * 0.38,
-    WOW: eyeWide * 0.45 + jawOpen * 0.4 + browOuterUp * 0.25,
+    HAPPY: smile * 0.72 + cheekSquint * 0.38,
+    VERY_HAPPY: smile * 0.95 + cheekSquint * 0.55,
+    CURIOSITY: eyeWide * 0.38 + browOuterUp * 0.4 + browInnerUp * 0.18,
+    CONFUSED: browDown * 0.34 + browInnerUp * 0.38 + mouthPress * 0.18 + eyeSquint * 0.12,
+    SURPRISED: eyeWide * 0.45 + jawOpen * 0.4 + browOuterUp * 0.25,
     ANGER: (browDown * 0.45 + eyeSquint * 0.2) * (0.4 + Math.min(1, (mouthPress + jawForward + noseSneer) * 1.4)),
     DISGUST: noseSneer * 0.65 + mouthUpperUp * 0.45 + eyeSquint * 0.15,
     FEAR: eyeWide * 0.45 + mouthStretch * 0.5 + browInnerUp * 0.3,
@@ -308,8 +409,11 @@ function detectEmotion(categories = [], previousScores = {}) {
   }
 
   const thresholds = {
-    JOY: 0.28,
-    WOW: 0.26,
+    HAPPY: 0.28,
+    VERY_HAPPY: 0.58,
+    CURIOSITY: 0.28,
+    CONFUSED: 0.25,
+    SURPRISED: 0.26,
     ANGER: 0.24,
     DISGUST: 0.24,
     FEAR: 0.25,
@@ -317,7 +421,7 @@ function detectEmotion(categories = [], previousScores = {}) {
     FOCUS: 0.26
   };
 
-  let bestEmotion = "CALM";
+  let bestEmotion = "NEUTRAL";
   let bestScore = 0;
 
   for (const [emotion, score] of Object.entries(smoothed)) {
@@ -329,18 +433,9 @@ function detectEmotion(categories = [], previousScores = {}) {
 
   return {
     emotion: bestEmotion,
-    intensity: bestEmotion === "CALM" ? 0 : Math.min(1, bestScore * 1.35),
+    intensity: bestEmotion === "NEUTRAL" ? 0 : Math.min(1, bestScore * 1.35),
     emotionScores: smoothed
   };
-}
-
-function fontFamilyForIntensity(style, intensity) {
-  const normalizedIntensity = Math.max(0, Math.min(1, intensity));
-  const fontIndex = Math.min(
-    style.families.length - 1,
-    Math.floor(normalizedIntensity * style.families.length)
-  );
-  return style.families[fontIndex];
 }
 
 function parseRgb(colorStr) {
@@ -362,15 +457,15 @@ function blendRgb(rgbA, rgbB, ratio = 0.5) {
   return `rgb(${mixed.join(", ")})`;
 }
 
-// Morph size, blended RGB color, weight, tilt & font on collision for the 1-word specimen
+// Blend typography when poem blocks overlap.
 function morphCollidedElement(containerElement, myEmotion, otherEmotion, morphSeed = 0) {
   const effectiveOtherEmotion =
     myEmotion === otherEmotion
-      ? (otherEmotion === "WOW" ? "JOY" : "WOW")
+      ? (otherEmotion === "SURPRISED" ? "HAPPY" : "SURPRISED")
       : otherEmotion;
 
-  const myStyle = emotionStyles[myEmotion] || emotionStyles.CALM;
-  const otherStyle = emotionStyles[effectiveOtherEmotion] || emotionStyles.WOW;
+  const myStyle = emotionStyles[myEmotion] || emotionStyles.NEUTRAL;
+  const otherStyle = emotionStyles[effectiveOtherEmotion] || emotionStyles.SURPRISED;
   const myColor = parseRgb(myStyle.color);
   const otherColor = parseRgb(otherStyle.color);
   const blended = blendRgb(myColor, otherColor, 0.55);
@@ -398,52 +493,10 @@ function faceCenter(landmarks) {
 }
 
 function updateParticipantTypography(participant) {
-  const {
-    element,
-    openness,
-    stretchX,
-    crushSquish,
-    emotion,
-    intensity,
-    landmarks,
-    pos,
-    manuallyPlaced,
-    isGrabbed
-  } = participant;
-
-  if (!manuallyPlaced && !isGrabbed && landmarks) {
-    const center = faceCenter(landmarks);
-    const targetX = Math.max(0.18, Math.min(0.82, center.x));
-    const targetY = Math.max(0.16, Math.min(0.82, center.y - 0.18));
-    pos.x += (targetX - pos.x) * 0.22;
-    pos.y += (targetY - pos.y) * 0.22;
-  }
-
-  const baseScale = (0.84 + intensity * 0.38) * (0.76 + openness * 0.56);
-  const scaleX = baseScale * stretchX * (1 - crushSquish * 0.58);
-  const scaleY = baseScale * (1 + crushSquish * 0.22);
-
-  element.style.left = `${pos.x * 100}%`;
-  element.style.top = `${pos.y * 100}%`;
-  element.style.fontWeight = Math.round(100 + openness * 800);
-  element.style.webkitTextStrokeWidth = `${openness * 2.1}px`;
-  const spacing = (-0.04 + openness * 0.08) + (stretchX - 1) * 0.16 - crushSquish * 0.08;
-  element.style.letterSpacing = `${spacing.toFixed(3)}em`;
-  element.style.transform = `translate(-50%, -50%) scale(${scaleX.toFixed(3)}, ${scaleY.toFixed(3)})`;
-  element.classList.toggle("is-grabbed", isGrabbed);
-
-  const label = element.querySelector(".participant-label");
+  const label = participant.element.querySelector(".participant-label");
   if (label) {
-    const statusTag = crushSquish > 0.15
-      ? " · CRUSHING"
-      : isGrabbed
-        ? " · MOVING"
-        : participant.remixCount > 0
-          ? ` · REMIX #${participant.remixCount}`
-          : manuallyPlaced
-            ? " · PINNED"
-            : "";
-    label.textContent = `P${participant.index + 1} · ${emotion}${statusTag}`;
+    const fontName = participant.typographyProfile?.baseFont;
+    label.textContent = `P${participant.index + 1} · ${emotionName(participant.emotion)}${fontName ? ` · ${fontName}` : ""}`;
   }
 }
 
@@ -538,7 +591,7 @@ function resolveAllCollisions() {
 
 function stampKeepsake(participant) {
   if (participant.wordCount === 0) {
-    showToast("Generate a 1-word font first before keeping with 👍");
+    showToast("Let a few words arrive before keeping the poem with 👍");
     return;
   }
 
@@ -574,27 +627,7 @@ function stampKeepsake(participant) {
   participant.pos.x = keptPos.x < 0.5 ? 0.68 : 0.32;
   participant.pos.y = 0.36;
   participant.manuallyPlaced = false;
-  showToast(`👍 Kept! Hold ✋ 4s for another word, then collide them with 🤏!`);
-}
-
-function crushParticipant(participant) {
-  if (participant.wordCount === 0 && !participant.writing) {
-    showToast("Nothing to crush yet — hold ✋ for 4s to summon a word!");
-    return;
-  }
-
-  participant.remixCount += 1;
-  participant.crushSquish = 0;
-  participant.element.classList.add("is-discarding");
-  showToast(`🙌💥 Crushed P${participant.index + 1}! Generating a fresh 1-word font…`);
-
-  setTimeout(() => {
-    participant.element.classList.remove("is-discarding");
-    resetParticipantSession(participant, false);
-    if (participant.hasFace) {
-      void startWritingForParticipant(participant);
-    }
-  }, 460);
+  showToast(`👍 Kept P${participant.index + 1}'s poem`);
 }
 
 function finishInteraction() {
@@ -605,9 +638,9 @@ function finishInteraction() {
   for (const p of participants) {
     if (p.timer) clearTimeout(p.timer);
     p.controller?.abort();
+    p.revisionController?.abort();
     p.writing = false;
     p.isGrabbed = false;
-    p.crushSquish = 0;
   }
   for (const cursor of handCursors) {
     if (cursor) cursor.hidden = true;
@@ -631,14 +664,21 @@ function restartInteraction() {
 function resetParticipantSession(participant, hideElement = true) {
   participant.generationId += 1;
   participant.controller?.abort();
+  participant.revisionController?.abort();
   if (participant.timer) clearTimeout(participant.timer);
   participant.timer = undefined;
   participant.contentElement.replaceChildren();
   participant.wordCount = 0;
+  participant.wordItems = [];
+  participant.wordGrab = undefined;
+  participant.poemWords = [];
+  participant.typographyProfile = undefined;
+  participant.poemStarted = false;
+  participant.revisionInFlight = false;
+  participant.nextRevisionAt = 0;
   participant.writing = false;
   participant.completed = false;
   participant.error = undefined;
-  participant.crushSquish = 0;
   if (hideElement) {
     participant.element.hidden = !participant.hasFace;
   }
@@ -650,7 +690,7 @@ function countActiveWriters() {
 
 function updateControls() {
   const canStart = participants.some((participant) =>
-    participant.hasFace && !participant.writing && !participant.completed
+    participant.hasFace && !participant.poemStarted
   );
   if (writeButton) writeButton.disabled = !modelsReady || !canStart || isPaused || isStarting || isSessionFinished;
   if (pauseButton) {
@@ -673,15 +713,13 @@ function updateLiveReadout() {
   if (!vibeReadout) return;
   const present = participants.filter((participant) => participant.hasFace);
   if (!present.length) {
-    vibeReadout.textContent = "Step into frame (up to 2 people)";
+    vibeReadout.textContent = "Step into frame";
     return;
   }
 
   vibeReadout.textContent = present.map((participant) => {
-    const hand = participant.hasHand
-      ? `wt ${Math.round(participant.openness * 100)}% · wd ${Math.round(participant.stretchX * 100)}%`
-      : "no hand";
-    return `P${participant.index + 1}: ${participant.emotion} (${Math.round(participant.intensity * 100)}%) · ${hand}`;
+    const hand = participant.hasHand ? "hand tracked" : "no hand";
+    return `P${participant.index + 1}: ${emotionName(participant.emotion)} (${Math.round(participant.intensity * 100)}%) · ${hand}`;
   }).join("  |  ");
 }
 
@@ -694,8 +732,8 @@ function updateSessionStatus() {
     return;
   }
   if (active) {
-    updateStatus(`Designing 1-word specimen (${active} active)`, true);
-    showToast("✨ Designing 1 word… Pinch 🤏 to move · 🙌💥 Crush · 👍 Keep");
+    updateStatus(`Writing a poem (${active} active)`, true);
+    showToast("A poem is arriving slowly · Pinch 🤏 a word to move it");
     return;
   }
 
@@ -706,14 +744,15 @@ function updateSessionStatus() {
     return;
   }
   if (completed) {
-    updateStatus("1-word specimen ready · 🙌💥 Crush · 👍 Keep · 👍👍 Finish", true);
-    showToast("Done! Squeeze 🙌 between hands to crush · 👍 Keep · 👍👍 Finish");
+    updateStatus("Poem complete · expressions will keep reshaping it", true);
+    showToast("Pinch 🤏 any word to move it · your expression will reshape the poem");
   }
 }
 
 async function checkOllama() {
   const model = modelInput ? modelInput.value.trim() : "";
   if (!model) {
+    selectedModel = undefined;
     updateStatus("Enter a local model name in ⚙ Studio");
     return false;
   }
@@ -737,7 +776,7 @@ async function checkOllama() {
     updateStatus(`Local vision model ready · ${selectedModel}`, true);
     return true;
   } catch (error) {
-    updateStatus("Ollama offline · using local 1-word specimen fallback");
+    updateStatus("Ollama offline · using an offline poem until it reconnects");
     console.warn("Ollama service unreachable:", error);
     return false;
   }
@@ -753,140 +792,355 @@ function captureWebcamBase64() {
   return canvas.toDataURL("image/jpeg", 0.72).split(",")[1];
 }
 
-// Extract strictly ONE single word from model output
-function sanitizeSingleWord(rawText, fallbackWord) {
-  const cleaned = (rawText || "")
-    .replace(/[^A-Za-z\s-]/g, " ")
-    .trim()
-    .split(/\s+/)[0] || fallbackWord;
-  const singleWord = cleaned.replace(/[^A-Za-z-]/g, "").toUpperCase();
-  return singleWord.slice(0, 14) || fallbackWord;
+const fallbackPoems = {
+  NEUTRAL: "Quiet signals drift through the room while pale patterns gather beneath an unhurried sky, softly.",
+  CURIOSITY: "What waits behind the shimmer when small questions open doors inside the ordinary dark tonight?",
+  CONFUSED: "The map folds inward and every doorway keeps becoming another almost familiar question before morning.",
+  HAPPY: "Bright windows loosen their gold and little constellations tumble across the waking floor above us.",
+  VERY_HAPPY: "The whole bright weather bursts open and laughter sends small suns spinning everywhere until morning.",
+  SURPRISED: "A sudden silver doorway appears where the familiar wall was breathing moments ago without warning.",
+  ANGER: "Red weather presses forward until the locked horizon learns to move aside in the distance.",
+  DISGUST: "Strange green currents turn away from the sweetness gathering beneath the surface below the skin.",
+  FEAR: "A thin moon trembles while distant footsteps bloom and vanish inside the blue before dawn.",
+  SAD: "Soft rain gathers in the spaces where yesterday left its unlit windows, slowly at dusk.",
+  FOCUS: "One clear thread crosses the noise and finds its way through the center, then settles."
+};
+
+function poemWordsFrom(rawText, emotion) {
+  const words = (rawText || "")
+    .replace(/^\s*(?:poem|verse)\s*:\s*/i, "")
+    .match(/[A-Za-z]+(?:['’-][A-Za-z]+)*[.,!?;:]?/g) ?? [];
+  const fallback = fallbackPoems[emotion] || fallbackPoems.NEUTRAL;
+  const fallbackWords = fallback.match(/[A-Za-z]+(?:['’-][A-Za-z]+)*/g);
+  const poem = words.slice(0, POEM_WORD_COUNT);
+  while (poem.length < POEM_WORD_COUNT) {
+    poem.push(fallbackWords[poem.length % fallbackWords.length]);
+  }
+  return poem;
 }
 
-function renderSingleWordSpecimen(participant, wordText) {
-  const strictWord = sanitizeSingleWord(wordText, "ALIVE").split(/\s+/)[0];
-  const style = emotionStyles[participant.emotion] || emotionStyles.CALM;
-  const font = fontFamilyForIntensity(style, participant.intensity);
-  const ns = "http://www.w3.org/2000/svg";
+const fallbackEmotionTypography = {
+  NEUTRAL: { weight: 450, italic: false, tracking: 0, width: 1, height: 1, size: 1, lift: 0, stroke: 0, case: "mixed" },
+  CURIOSITY: { weight: 460, italic: true, tracking: 0.025, width: 0.98, height: 1.06, size: 1.03, lift: -0.025, stroke: 0, case: "mixed" },
+  CONFUSED: { weight: 420, italic: false, tracking: 0.1, width: 0.94, height: 0.96, size: 0.98, lift: 0, stroke: 0.05, case: "mixed" },
+  HAPPY: { weight: 620, italic: false, tracking: 0.015, width: 1.03, height: 1.04, size: 1.04, lift: 0, stroke: 0.12, case: "mixed" },
+  VERY_HAPPY: { weight: 820, italic: false, tracking: 0.025, width: 1.08, height: 1.1, size: 1.12, lift: -0.02, stroke: 0.2, case: "uppercase" },
+  SURPRISED: { weight: 700, italic: false, tracking: 0.035, width: 1.1, height: 1.16, size: 1.12, lift: -0.06, stroke: 0.15, case: "uppercase" },
+  ANGER: { weight: 850, italic: false, tracking: -0.025, width: 0.94, height: 0.96, size: 1.06, lift: 0, stroke: 0.55, case: "uppercase" },
+  DISGUST: { weight: 520, italic: true, tracking: 0.035, width: 0.9, height: 0.92, size: 0.98, lift: 0.035, stroke: 0.1, case: "mixed" },
+  FEAR: { weight: 360, italic: true, tracking: 0.075, width: 0.9, height: 1.06, size: 1.02, lift: -0.04, stroke: 0, case: "mixed" },
+  SAD: { weight: 380, italic: true, tracking: 0.025, width: 0.98, height: 0.92, size: 0.98, lift: 0.035, stroke: 0, case: "mixed" },
+  FOCUS: { weight: 640, italic: false, tracking: -0.015, width: 0.98, height: 1.04, size: 1, lift: -0.02, stroke: 0.12, case: "mixed" }
+};
 
-  const svg = document.createElementNS(ns, "svg");
-  svg.setAttribute("viewBox", "0 0 640 220");
-  svg.classList.add("font-specimen-svg");
-
-  const text = document.createElementNS(ns, "text");
-  text.setAttribute("x", "50%");
-  text.setAttribute("y", "56%");
-  text.setAttribute("text-anchor", "middle");
-  text.setAttribute("dominant-baseline", "middle");
-  text.setAttribute("fill", style.color);
-  text.setAttribute("font-size", "94");
-  text.classList.add("specimen-word");
-  text.style.fontFamily = font;
-  text.style.fontStyle = style.style;
-  text.textContent = strictWord;
-
-  svg.appendChild(text);
-  participant.contentElement.replaceChildren(svg);
-  participant.wordCount = SINGLE_WORD_LIMIT;
-}
-
-async function generateSingleWordSpecimen(participant, sessionId) {
-  const fallbackWords = {
-    CALM: "SERENE",
-    JOY: "RADIANT",
-    WOW: "ELECTRIC",
-    ANGER: "FEROCIOUS",
-    DISGUST: "VISCERAL",
-    FEAR: "TREMOR",
-    SAD: "MELANCHOLY",
-    FOCUS: "PRECISION"
+function fallbackTypographyProfile() {
+  return {
+    baseFont: "Fraunces",
+    emotions: Object.fromEntries(
+      typographyEmotions.map((emotion) => [emotion, { ...fallbackEmotionTypography[emotion] }])
+    )
   };
+}
 
-  const fallbackWord = fallbackWords[participant.emotion] || "ALIVE";
-  const ollamaOk = await checkOllama();
-  if (!ollamaOk) {
-    renderSingleWordSpecimen(participant, fallbackWord);
+function parseTypographyProfile(rawResponse) {
+  const jsonStart = rawResponse.indexOf("{");
+  const jsonEnd = rawResponse.lastIndexOf("}");
+  if (jsonStart < 0 || jsonEnd <= jsonStart) {
+    throw new Error("Typography response did not contain a JSON object");
+  }
+
+  const parsed = JSON.parse(rawResponse.slice(jsonStart, jsonEnd + 1));
+  if (!Object.hasOwn(typefaces, parsed.baseFont)) {
+    throw new Error(`Unknown base typeface: ${parsed.baseFont}`);
+  }
+
+  const emotions = {};
+  for (const emotion of typographyEmotions) {
+    const mapping = parsed.emotions?.[emotion];
+    if (!mapping || typeof mapping.italic !== "boolean" ||
+        !["mixed", "uppercase", "small-caps"].includes(mapping.case)) {
+      throw new Error(`Invalid typography mapping for ${emotion}`);
+    }
+
+    for (const property of ["weight", "tracking", "width", "height", "size", "lift", "stroke"]) {
+      if (typeof mapping[property] !== "number" || !Number.isFinite(mapping[property])) {
+        throw new Error(`Invalid ${property} value in ${emotion} typography mapping`);
+      }
+    }
+
+    emotions[emotion] = {
+      weight: Math.round(Math.max(300, Math.min(900, mapping.weight))),
+      italic: mapping.italic,
+      tracking: Math.max(-0.1, Math.min(0.2, mapping.tracking)),
+      width: Math.max(0.7, Math.min(1.35, mapping.width)),
+      height: Math.max(0.7, Math.min(1.35, mapping.height)),
+      size: Math.max(0.75, Math.min(1.4, mapping.size)),
+      lift: Math.max(-0.2, Math.min(0.2, mapping.lift)),
+      stroke: Math.max(0, Math.min(1.2, mapping.stroke)),
+      case: mapping.case
+    };
+  }
+
+  emotions.CURIOSITY.italic = true;
+  emotions.HAPPY.weight = Math.min(760, emotions.HAPPY.weight);
+  emotions.VERY_HAPPY.weight = Math.max(
+    emotions.VERY_HAPPY.weight,
+    emotions.HAPPY.weight + 100
+  );
+  emotions.NEUTRAL.tracking = Math.min(0.12, emotions.NEUTRAL.tracking);
+  emotions.CONFUSED.tracking = Math.min(
+    0.2,
+    Math.max(emotions.CONFUSED.tracking, emotions.NEUTRAL.tracking + 0.04)
+  );
+
+  return { baseFont: parsed.baseFont, emotions };
+}
+
+function makePoemPrompt(emotion, revision = false, fixedWords = []) {
+  return [
+    revision
+      ? `Revise only the unrevealed ending as the person's expression shifts toward ${emotionName(emotion).toLowerCase()}. Keep this displayed opening fixed, verbatim, and in order: "${fixedWords.join(" ")}".`
+      : `Write an original, emotionally resonant poem in response to a tentative ${emotionName(emotion).toLowerCase()} mood cue.`,
+    "Use lyrical precision, uncanny speculative imagery, emotional immediacy, and tenderness without borrowing any particular writer's voice.",
+    "Anchor it in one concrete object or sensory detail from the scene; transform that detail into a symbol without describing the person's appearance.",
+    "Give the poem a tiny arc: one tangible sensory detail, a human tension or tenderness, then an ending that changes the image's meaning.",
+    "Let the feeling emerge through concrete nouns, active verbs, and rhythm rather than naming the emotion.",
+    "A lighthearted mood can stay playful and bright while still carrying vulnerability, longing, or genuine meaning.",
+    "Treat facial expression as an uncertain mood cue; do not invent private facts about the person.",
+    "Avoid generic abstractions, filler, clichés, and stock motifs such as souls, dreams, stars, whispers, echoes, darkness, or light.",
+    `Return exactly ${POEM_WORD_COUNT} English words as one poem, with no title, explanation, or line breaks. In a revision, include the fixed opening words verbatim and in order.`
+  ].join(" ");
+}
+
+function makeTypographyPrompt(emotion) {
+  const fontNames = Object.keys(typefaces).join(", ");
+  const emotionList = typographyEmotions.join(", ");
+  return [
+    `Select one baseFont from this exact installed-font list: ${fontNames}.`,
+    `Use visual cues from clothing, styling, color, and overall presentation alongside the ${emotionName(emotion).toLowerCase()} expression to make an original typeface association.`,
+    "Do not infer identity, personality, or other private facts. If clothing is not visible, use only the visual mood of the frame.",
+    `Invent a distinct typographic mapping for each emotion: ${emotionList}.`,
+    "Use your own emotional associations for weight, italic, tracking, width, height, size, lift, stroke, and case.",
+    "Make VERY_HAPPY heavier than HAPPY, make CURIOSITY italic, and give CONFUSED wider tracking than NEUTRAL; decide the other mappings yourself.",
+    "Treat width and height as scale multipliers; lift as em units for superscript or subscript placement; stroke as px; case must be mixed, uppercase, or small-caps.",
+    "Choose numeric values in these ranges: weight 300–900, tracking -0.1–0.2, width and height 0.7–1.35, size 0.75–1.4, lift -0.2–0.2, stroke 0–1.2.",
+    "Return only JSON matching the supplied schema, with a complete mapping for every listed emotion."
+  ].join(" ");
+}
+
+async function requestPoem(emotion, signal, revision = false, previousWords = []) {
+  if (!ollamaReady) return poemWordsFrom("", emotion);
+  const imageBase64 = captureWebcamBase64();
+  const payload = {
+    model: selectedModel ?? modelInput.value.trim(),
+    prompt: makePoemPrompt(emotion, revision, previousWords),
+    stream: false,
+    options: { num_predict: 90, temperature: 0.9 }
+  };
+  if (imageBase64) payload.images = [imageBase64];
+
+  const response = await fetch("/api/ollama/api/generate", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    signal,
+    body: JSON.stringify(payload)
+  });
+  if (!response.ok) throw new Error(`Ollama returned ${response.status}`);
+  const data = await response.json();
+  return poemWordsFrom(data.response, emotion);
+}
+
+async function requestTypographyProfile(emotion, signal) {
+  if (!ollamaReady) return fallbackTypographyProfile();
+
+  const payload = {
+    model: selectedModel ?? modelInput.value.trim(),
+    prompt: makeTypographyPrompt(emotion),
+    format: typographyProfileSchema,
+    stream: false,
+    options: { num_predict: 1600, temperature: 0.35 }
+  };
+  const imageBase64 = captureWebcamBase64();
+  if (imageBase64) payload.images = [imageBase64];
+
+  const response = await fetch("/api/ollama/api/generate", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    signal,
+    body: JSON.stringify(payload)
+  });
+  if (!response.ok) throw new Error(`Ollama returned ${response.status}`);
+  const data = await response.json();
+  if (typeof data.response !== "string") {
+    throw new Error("Typography response did not contain text");
+  }
+  return parseTypographyProfile(data.response);
+}
+
+function stylePoemWord(element, participant) {
+  const profile = participant.typographyProfile || fallbackTypographyProfile();
+  const style = profile.emotions[participant.emotion] || profile.emotions.NEUTRAL;
+  const baseSize = Math.min(38, Math.max(16, window.innerWidth * 0.024));
+  const lengthScale = Math.min(1, 9 / element.textContent.length);
+
+  element.style.color = "#d8d8d4";
+  element.style.fontFamily = typefaces[profile.baseFont] || typefaces.Fraunces;
+  element.style.fontStyle = style.italic ? "italic" : "normal";
+  element.style.fontWeight = String(style.weight);
+  element.style.fontSize = `${Math.max(10, baseSize * style.size * lengthScale)}px`;
+  element.style.fontVariant = style.case === "small-caps" ? "small-caps" : "normal";
+  element.style.textTransform = style.case === "uppercase" ? "uppercase" : "none";
+  element.style.letterSpacing = `${style.tracking}em`;
+  element.style.webkitTextStrokeWidth = `${style.stroke}px`;
+  element.style.webkitTextStrokeColor = "#d8d8d4";
+  element.style.setProperty("--type-scale-x", String(style.width));
+  element.style.setProperty("--type-scale-y", String(style.height));
+  element.style.setProperty("--type-lift", `${style.lift}em`);
+}
+
+function revealPoemWord(participant, index) {
+  const rowIndex = Math.floor(index / 5);
+  let row = participant.contentElement.querySelector(`[data-row="${rowIndex}"]`);
+  if (!row) {
+    row = document.createElement("div");
+    row.className = "poem-row";
+    row.dataset.row = String(rowIndex);
+    row.style.top = `${POEM_GRID_Y[rowIndex]}%`;
+    participant.contentElement.appendChild(row);
+  }
+
+  const element = document.createElement("span");
+  element.className = "typed-word";
+  element.textContent = participant.poemWords[index];
+  element.setAttribute("aria-label", participant.poemWords[index]);
+  element.dataset.dragX = "0";
+  element.dataset.dragY = "0";
+  element.style.left = `${POEM_GRID_X[index % POEM_GRID_X.length]}%`;
+  stylePoemWord(element, participant);
+  row.appendChild(element);
+  participant.wordItems[index] = { element };
+  participant.wordCount = index + 1;
+  updateParticipantTypography(participant);
+}
+
+function scheduleNextWord(participant, sessionId) {
+  if (participant.wordCount >= POEM_WORD_COUNT) {
     participant.writing = false;
     participant.completed = true;
+    participant.timer = undefined;
     updateControls();
     updateSessionStatus();
     return;
   }
 
-  const controller = new AbortController();
-  participant.controller = controller;
-  const imageBase64 = captureWebcamBase64();
-  const prompt = [
-    `Look at the person in this frame showing a ${participant.emotion.toLowerCase()} expression.`,
-    "Choose ONLY ONE single English word (1 word total, no spaces, no sentences, no punctuation) that captures their visual vibe.",
-    "Reply with that single word only."
-  ].join(" ");
+  const delay = WORD_INTERVAL_MIN_MS +
+    Math.random() * (WORD_INTERVAL_MAX_MS - WORD_INTERVAL_MIN_MS);
+  participant.timer = setTimeout(() => {
+    if (participant.generationId !== sessionId || !participant.writing) return;
+    if (isPaused) {
+      scheduleNextWord(participant, sessionId);
+      return;
+    }
+    revealPoemWord(participant, participant.wordCount);
+    scheduleNextWord(participant, sessionId);
+  }, delay);
+}
+
+async function beginPoem(participant, sessionId) {
+  try {
+    participant.typographyProfile = await requestTypographyProfile(
+      participant.emotion,
+      participant.controller.signal
+    );
+    updateParticipantTypography(participant);
+    showToast(`Typeface chosen: ${participant.typographyProfile.baseFont}`);
+  } catch (error) {
+    if (error.name === "AbortError" || participant.generationId !== sessionId) return;
+    console.error("Could not generate the local typography profile:", error);
+    participant.typographyProfile = fallbackTypographyProfile();
+    updateParticipantTypography(participant);
+    showToast("Typography mapping unavailable; using an expressive local fallback.");
+  }
+  if (participant.generationId !== sessionId) return;
 
   try {
-    const payload = {
-      model: selectedModel ?? modelInput.value.trim(),
-      prompt,
-      stream: false,
-      options: { num_predict: 8, temperature: 0.85 }
-    };
-    if (imageBase64) payload.images = [imageBase64];
-
-    const response = await fetch("/api/ollama/api/generate", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      signal: controller.signal,
-      body: JSON.stringify(payload)
-    });
-
-    if (!response.ok) throw new Error(`Ollama returned ${response.status}`);
-    const data = await response.json();
-    if (participant.generationId !== sessionId) return;
-
-    const singleWord = sanitizeSingleWord(data.response, fallbackWord);
-    renderSingleWordSpecimen(participant, singleWord);
+    participant.poemWords = await requestPoem(participant.emotion, participant.controller.signal);
   } catch (error) {
-    if (error.name !== "AbortError" && participant.generationId === sessionId) {
-      renderSingleWordSpecimen(participant, fallbackWord);
+    if (error.name === "AbortError" || participant.generationId !== sessionId) return;
+    console.error("Could not generate the local poem:", error);
+    participant.poemWords = poemWordsFrom("", participant.emotion);
+    showToast("Local poem generation failed; showing an offline poem instead.");
+  }
+  if (participant.generationId !== sessionId) return;
+  participant.controller = undefined;
+  scheduleNextWord(participant, sessionId);
+}
+
+async function revisePoem(participant) {
+  if (!participant.poemStarted || participant.poemWords.length < POEM_WORD_COUNT ||
+      participant.wordCount >= POEM_WORD_COUNT || participant.revisionInFlight ||
+      !participant.hasFace || isPaused) return;
+  participant.revisionInFlight = true;
+  participant.nextRevisionAt = performance.now() + POEM_REVISION_INTERVAL_MS;
+  const controller = new AbortController();
+  participant.revisionController = controller;
+  const emotion = participant.emotion;
+  try {
+    const revisedWords = await requestPoem(
+      emotion,
+      controller.signal,
+      true,
+      participant.poemWords.slice(0, participant.wordCount)
+    );
+    if (controller.signal.aborted) return;
+    participant.poemWords.splice(
+      participant.wordCount,
+      POEM_WORD_COUNT - participant.wordCount,
+      ...revisedWords.slice(participant.wordCount)
+    );
+    showToast(`The poem is shifting with your ${emotionName(emotion).toLowerCase()} expression`);
+  } catch (error) {
+    if (error.name !== "AbortError") {
+      console.error("Could not revise the local poem:", error);
+      showToast("The poem could not be refreshed; the current version remains.");
     }
   } finally {
-    if (participant.generationId === sessionId) {
-      participant.writing = false;
-      participant.completed = true;
-      participant.controller = undefined;
-      updateControls();
-      updateSessionStatus();
-    }
+    participant.revisionInFlight = false;
+    participant.revisionController = undefined;
   }
 }
 
 async function startWritingForParticipant(participant) {
-  if (!modelsReady || !participant.hasFace || participant.writing || isPaused || isSessionFinished) return;
-  showToast(`Summoning 1-word specimen for P${participant.index + 1} (${participant.emotion})…`);
-
+  if (!modelsReady || !participant.hasFace || participant.poemStarted || isPaused || isSessionFinished) return;
   participant.generationId += 1;
   participant.wordCount = 0;
+  participant.wordItems = [];
+  participant.poemWords = [];
+  participant.typographyProfile = undefined;
   participant.error = undefined;
   participant.completed = false;
+  participant.poemStarted = true;
   participant.writing = true;
+  participant.nextRevisionAt = performance.now() + POEM_REVISION_INTERVAL_MS;
   participant.element.hidden = false;
+  participant.contentElement.replaceChildren();
+  participant.controller = new AbortController();
 
-  void generateSingleWordSpecimen(participant, participant.generationId);
+  showToast(`A poem is forming for P${participant.index + 1} · one word every 5–10 seconds`);
+  void beginPoem(participant, participant.generationId);
   updateControls();
   updateSessionStatus();
 }
 
 async function startWritingAll() {
   const targets = participants.filter((participant) =>
-    participant.hasFace && !participant.writing && !participant.completed
+    participant.hasFace && !participant.poemStarted
   );
   if (!modelsReady || !targets.length || isPaused || isStarting || isSessionFinished) return;
   isStarting = true;
   updateControls();
-  showToast("Summoning 1-word specimens…");
   try {
-    for (const participant of targets) {
-      await startWritingForParticipant(participant);
-    }
+    for (const participant of targets) await startWritingForParticipant(participant);
   } finally {
     isStarting = false;
     updateControls();
@@ -908,11 +1162,9 @@ function clearAll() {
     resetParticipantSession(participant, true);
     participant.manuallyPlaced = false;
     participant.remixCount = 0;
-    participant.stretchX = 1;
-    participant.crushSquish = 0;
   }
   updateStatus("Stage cleared", true);
-  showToast("Stage cleared · Hold ✋ for 4s to summon a 1-word font");
+  showToast("Stage cleared · a new poem will begin when someone enters the frame");
   updateControls();
 }
 
@@ -953,11 +1205,6 @@ function updateHandCursorAndGestures(hands, detectedFaceCount) {
   if (isSessionFinished) return;
   const now = performance.now();
 
-  for (const p of participants) {
-    p.crushSquish *= 0.72;
-    if (p.crushSquish < 0.02) p.crushSquish = 0;
-  }
-
   const bothThumbsUp = hands.length === 2 &&
     hands[0].gesture === "Thumb_Up" &&
     hands[1].gesture === "Thumb_Up";
@@ -992,42 +1239,7 @@ function updateHandCursorAndGestures(hands, detectedFaceCount) {
   }
 
   const twoHandsInFrame = hands.length === 2 && detectedFaceCount <= 1;
-  const anyHandPinching = hands.some((h, idx) => updatePinchState(h, idx, now));
-  let isCrushingNow = false;
-
-  if (twoHandsInFrame && !anyHandPinching &&
-      hands[0].gesture !== "Thumb_Up" && hands[1].gesture !== "Thumb_Up") {
-    const spanX = Math.abs(hands[0].center.x - hands[1].center.x);
-    const spanY = Math.abs(hands[0].center.y - hands[1].center.y);
-    const midX = (hands[0].center.x + hands[1].center.x) / 2;
-    const midY = (hands[0].center.y + hands[1].center.y) / 2;
-
-    const targetBlock = participants.find((p) =>
-      !p.element.hidden &&
-      (p.wordCount > 0 || p.writing) &&
-      Math.hypot(midX - p.pos.x, midY - p.pos.y) < CRUSH_PROXIMITY
-    );
-
-    if (targetBlock && spanX < CRUSH_ENGAGE_SPAN && spanY < 0.24) {
-      isCrushingNow = true;
-      const squishRatio = Math.max(
-        0,
-        Math.min(1, (CRUSH_ENGAGE_SPAN - spanX) / (CRUSH_ENGAGE_SPAN - CRUSH_TRIGGER_SPAN))
-      );
-      targetBlock.crushSquish = squishRatio;
-
-      if (spanX <= CRUSH_TRIGGER_SPAN && now - lastCrushTime > CRUSH_COOLDOWN_MS) {
-        lastCrushTime = now;
-        crushParticipant(targetBlock);
-      }
-    } else if (spanX >= CRUSH_ENGAGE_SPAN) {
-      const targetStretch = Math.max(0.75, Math.min(1.75, 0.45 + spanX * 1.85));
-      const activePerson = participants.find((p) => p.hasFace) ?? participants[0];
-      if (activePerson) {
-        activePerson.stretchX += (targetStretch - activePerson.stretchX) * 0.25;
-      }
-    }
-  }
+  for (let i = 0; i < 2; i++) updatePinchState(hands[i], i, now);
 
   for (let i = 0; i < 2; i++) {
     const cursor = handCursors[i];
@@ -1041,6 +1253,10 @@ function updateHandCursorAndGestures(hands, detectedFaceCount) {
         hold.triggered = false;
       }
       for (const p of participants) {
+        if (p.wordGrab?.handSlot === i) {
+          p.wordGrab.element.classList.remove("is-grabbed");
+          p.wordGrab = undefined;
+        }
         if (p.grabHandSlot === i) {
           p.isGrabbed = false;
           p.grabHandSlot = undefined;
@@ -1066,17 +1282,6 @@ function updateHandCursorAndGestures(hands, detectedFaceCount) {
     const badge = cursor?.querySelector(".hand-badge");
     const ringFill = cursor?.querySelector(".progress-ring-fill");
 
-    if (isCrushingNow) {
-      hold.gesture = null;
-      hold.triggered = false;
-      if (badge) badge.textContent = "💥";
-      if (ringFill) {
-        ringFill.style.stroke = "#ff78a8";
-        ringFill.style.strokeDashoffset = RING_CIRCUMFERENCE;
-      }
-      continue;
-    }
-
     const openness = handOpenness(hand.landmarks) ?? 0;
     const isPalmOpen =
       !pinching &&
@@ -1095,41 +1300,68 @@ function updateHandCursorAndGestures(hands, detectedFaceCount) {
       if (ringFill) ringFill.style.strokeDashoffset = RING_CIRCUMFERENCE;
       hold.gesture = null;
 
-      let grabbedItem =
-        participants.find((p) => p.isGrabbed && p.grabHandSlot === i) ??
-        keepsakes.find((k) => k.isGrabbed && k.grabHandSlot === i);
-
-      if (!grabbedItem) {
-        let bestDist = 0.26;
+      let wordOwner = participants.find((p) => p.wordGrab?.handSlot === i);
+      if (!wordOwner) {
+        const x = activePoint.x * window.innerWidth;
+        const y = activePoint.y * window.innerHeight;
         for (const p of participants) {
           if (p.element.hidden) continue;
-          const d = Math.hypot(activePoint.x - p.pos.x, activePoint.y - p.pos.y);
-          if (d < bestDist) {
-            bestDist = d;
-            grabbedItem = p;
-          }
-        }
-        for (const k of keepsakes) {
-          const d = Math.hypot(activePoint.x - k.pos.x, activePoint.y - k.pos.y);
-          if (d < bestDist) {
-            bestDist = d;
-            grabbedItem = k;
+          const item = [...p.wordItems].reverse().find((word) => {
+            if (!word) return false;
+            const rect = word.element.getBoundingClientRect();
+            return x >= rect.left - 20 && x <= rect.right + 20 &&
+              y >= rect.top - 20 && y <= rect.bottom + 20;
+          });
+          if (item) {
+            wordOwner = p;
+            p.wordGrab = {
+              element: item.element,
+              handSlot: i,
+              lastX: x,
+              lastY: y
+            };
+            item.element.classList.add("is-grabbed");
+            break;
           }
         }
       }
 
-      if (grabbedItem) {
-        grabbedItem.isGrabbed = true;
-        grabbedItem.grabHandSlot = i;
-        if ("manuallyPlaced" in grabbedItem) grabbedItem.manuallyPlaced = true;
-        grabbedItem.pos.x = Math.max(0.1, Math.min(0.9, activePoint.x));
-        grabbedItem.pos.y = Math.max(0.12, Math.min(0.88, activePoint.y));
-        if (!("manuallyPlaced" in grabbedItem)) {
-          updateKeepsakeTransform(grabbedItem);
+      if (wordOwner?.wordGrab) {
+        const grab = wordOwner.wordGrab;
+        const x = activePoint.x * window.innerWidth;
+        const y = activePoint.y * window.innerHeight;
+        const dragX = Number(grab.element.dataset.dragX || 0) + x - grab.lastX;
+        const dragY = Number(grab.element.dataset.dragY || 0) + y - grab.lastY;
+        grab.element.dataset.dragX = String(dragX);
+        grab.element.dataset.dragY = String(dragY);
+        grab.element.style.setProperty("--drag-x", `${dragX}px`);
+        grab.element.style.setProperty("--drag-y", `${dragY}px`);
+        grab.lastX = x;
+        grab.lastY = y;
+      } else {
+        const keepsake = keepsakes.find((k) => k.isGrabbed && k.grabHandSlot === i) ??
+          keepsakes.find((k) => {
+            const rect = k.element.getBoundingClientRect();
+            const x = activePoint.x * window.innerWidth;
+            const y = activePoint.y * window.innerHeight;
+            return x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom;
+          });
+        if (keepsake) {
+          keepsake.isGrabbed = true;
+          keepsake.grabHandSlot = i;
+          keepsake.pos.x = Math.max(0.1, Math.min(0.9, activePoint.x));
+          keepsake.pos.y = Math.max(0.12, Math.min(0.88, activePoint.y));
+          updateKeepsakeTransform(keepsake);
         }
       }
       continue;
     } else {
+      for (const p of participants) {
+        if (p.wordGrab?.handSlot === i) {
+          p.wordGrab.element.classList.remove("is-grabbed");
+          p.wordGrab = undefined;
+        }
+      }
       for (const p of participants) {
         if (p.grabHandSlot === i) {
           p.isGrabbed = false;
@@ -1267,7 +1499,10 @@ async function setupAI() {
       },
       outputFaceBlendshapes: true,
       runningMode: "VIDEO",
-      numFaces: 2
+      numFaces: 1,
+      minFaceDetectionConfidence: 0.65,
+      minFacePresenceConfidence: 0.65,
+      minTrackingConfidence: 0.65
     });
 
     gestureRecognizer = await GestureRecognizer.createFromOptions(vision, {
@@ -1281,7 +1516,7 @@ async function setupAI() {
 
     modelsReady = true;
     updateControls();
-    await checkOllama();
+    ollamaReady = await checkOllama();
     await startCamera();
   } catch (error) {
     if (vibeReadout) vibeReadout.textContent = `Tracking setup failed: ${error.message}`;
@@ -1308,7 +1543,7 @@ function predictWebcam() {
     const faceResults = faceLandmarker.detectForVideo(video, nowInMs);
     const gestureResults = gestureRecognizer.recognizeForVideo(video, nowInMs);
 
-    const faces = faceResults.faceLandmarks.map((landmarks, index) => ({
+    const faces = faceResults.faceLandmarks.slice(0, 1).map((landmarks, index) => ({
       landmarks,
       blendshapes: faceResults.faceBlendshapes[index]?.categories ?? [],
       center: faceCenter(landmarks)
@@ -1324,6 +1559,11 @@ function predictWebcam() {
         detectEmotion(face.blendshapes, face.participant.emotionScores)
       );
       face.participant.element.hidden = false;
+      if (!face.participant.poemStarted) {
+        void startWritingForParticipant(face.participant);
+      } else if (performance.now() >= face.participant.nextRevisionAt) {
+        void revisePoem(face.participant);
+      }
     });
 
     const visibleParticipants = new Set(faces.map((face) => face.participant));
@@ -1342,24 +1582,9 @@ function predictWebcam() {
     for (const participant of participants) {
       const hand = participant.hand;
       participant.hasHand = Boolean(hand);
-      const slotIndex = hand?.slotIndex;
-      const isPinchActive = slotIndex !== undefined && handHoldState[slotIndex]?.isPinching;
-      const isTwoHandMode = detectedHands.length === 2 && faces.length <= 1;
-
-      if (hand && !isPinchActive && !isTwoHandMode) {
-        participant.openness = handOpenness(hand.landmarks) ?? 0.45;
-        if (isClosedFist(hand.landmarks) || hand.gesture === "Closed_Fist") {
-          participant.openness = 0;
-        }
-      }
-
       if (!participant.element.hidden) {
         updateParticipantTypography(participant);
       }
-    }
-
-    if (!isSessionFinished) {
-      resolveAllCollisions();
     }
 
     for (const participant of participants) participant.hand = undefined;
@@ -1389,6 +1614,10 @@ if (writeButton) writeButton.addEventListener("click", startWritingAll);
 if (pauseButton) pauseButton.addEventListener("click", togglePause);
 if (clearButton) clearButton.addEventListener("click", clearAll);
 if (restartButton) restartButton.addEventListener("click", restartInteraction);
-if (modelInput) modelInput.addEventListener("change", checkOllama);
+if (modelInput) {
+  modelInput.addEventListener("change", async () => {
+    ollamaReady = await checkOllama();
+  });
+}
 
 setupAI();

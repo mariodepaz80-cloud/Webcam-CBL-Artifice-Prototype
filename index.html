@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#0d0d0c" />
-    <title>.typomo — Ludic Type Playground</title>
+    <title>.typomo — A Living Poem</title>
     <link rel="stylesheet" href="/src/style.css" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -14,7 +14,7 @@
     />
   </head>
   <body>
-    <main id="stage" aria-label="Interactive Ludic Typography Stage">
+    <main id="stage" aria-label="Interactive living poem">
       <video id="webcam" autoplay playsinline muted></video>
       <div class="stage-vignette" aria-hidden="true"></div>
 
@@ -24,14 +24,9 @@
       <!-- 21-point Hand Skeleton Overlay -->
       <canvas id="hand-skeleton-canvas" aria-hidden="true"></canvas>
 
-      <!-- Active participant floating typography blocks -->
-      <div id="participant-one" class="face-text" aria-live="polite" aria-label="Person one typography" hidden>
-        <span class="participant-label">P1 · CALM</span>
-        <div class="sentence-words"></div>
-      </div>
-
-      <div id="participant-two" class="face-text" aria-live="polite" aria-label="Person two typography" hidden>
-        <span class="participant-label">P2 · CALM</span>
+      <!-- Each revealed word remains an individually movable object. -->
+      <div id="participant-one" class="face-text" aria-live="polite" aria-label="Person one's poem" hidden>
+        <span class="participant-label">P1 · NEUTRAL</span>
         <div class="sentence-words"></div>
       </div>
 
@@ -52,12 +47,12 @@
         <span class="hand-badge">✋</span>
       </div>
 
-      <!-- Exhibition Finale Banner (triggered by Double Thumbs Up) -->
+      <!-- Exhibition finale -->
       <section id="finale-overlay" class="finale-overlay" hidden>
         <div class="finale-card">
-          <p class="finale-eyebrow">👍👍 SESSION COMPLETE · YOUR EMOTIONAL POSTER</p>
-          <h2>Interaction Finished</h2>
-          <p class="finale-sub">Your expressions and gestures shaped this typographic artefact.</p>
+          <p class="finale-eyebrow">SESSION COMPLETE · YOUR LIVING POEM</p>
+          <h2>A moment, made visible</h2>
+          <p class="finale-sub">Your expressions and gestures shaped this poem.</p>
           <button id="restart-button" class="primary-button" type="button">Start New Session ↺</button>
         </div>
       </section>
@@ -68,7 +63,7 @@
           <span class="live-dot"></span>
           <h1>.typomo <span>play</span></h1>
         </div>
-        <div id="ludic-toast" class="ludic-toast" role="status">Hold ✋ for 4s to summon type</div>
+        <div id="ludic-toast" class="ludic-toast" role="status">Step into view · a poem will begin to unfold</div>
         <button id="drawer-toggle" class="icon-pill" type="button" aria-expanded="false" aria-controls="studio-drawer">
           ⚙ Studio
         </button>
@@ -85,24 +80,15 @@
         </div>
 
         <div class="action-buttons">
-          <button id="write-button" class="primary-button" type="button" disabled>Start writing ↗</button>
+          <button id="write-button" class="primary-button" type="button" disabled>Begin poem ↗</button>
           <button id="pause-button" class="secondary-button" type="button" disabled>Pause</button>
           <button id="clear-button" class="secondary-button" type="button">Clear all</button>
         </div>
       </aside>
 
-      <!-- Bottom Diegetic Gesture Legend & Live Vibe Readout -->
+      <!-- Gesture prompt and live expression readout -->
       <footer class="hud-bottom">
-        <div class="gesture-pills" aria-label="Gesture controls">
-          <span class="g-pill"><strong>✋ 4s</strong> Summon</span>
-          <span class="g-pill"><strong>🤏</strong> Pinch &amp; Drop</span>
-          <span class="g-pill"><strong>🖐️/✊</strong> Weight</span>
-          <span class="g-pill"><strong>🙌 ↔</strong> Width</span>
-          <span class="g-pill"><strong>🙌💥</strong> Crush</span>
-          <span class="g-pill"><strong>👍</strong> Keep</span>
-          <span class="g-pill"><strong>💥</strong> Collide</span>
-          <span class="g-pill"><strong>👍👍</strong> Finish</span>
-        </div>
+        <div class="g-pill"><strong>🤏</strong> Pinch any word to move it</div>
         <div id="vibe-readout">Loading face and hand tracking…</div>
       </footer>
     </main>
