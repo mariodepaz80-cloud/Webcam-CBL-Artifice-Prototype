@@ -1,4 +1,13 @@
 import { FaceLandmarker, GestureRecognizer, FilesetResolver } from "@mediapipe/tasks-vision";
+import QRCode from "qrcode";
+import "@fontsource-variable/roboto-flex/full.css";
+import "@fontsource-variable/fraunces/full.css";
+import "@fontsource-variable/fraunces/full-italic.css";
+import "@fontsource-variable/recursive/full.css";
+import "@fontsource-variable/space-grotesk/index.css";
+import "@fontsource-variable/bodoni-moda/index.css";
+import "@fontsource/im-fell-english/latin.css";
+import "@fontsource/im-fell-english/latin-italic.css";
 
 const stage = document.getElementById("stage");
 const video = document.getElementById("webcam");
@@ -13,6 +22,9 @@ const pauseButton = document.getElementById("pause-button");
 const clearButton = document.getElementById("clear-button");
 const restartButton = document.getElementById("restart-button");
 const finaleOverlay = document.getElementById("finale-overlay");
+const poemQrCanvas = document.getElementById("poem-qr");
+const qrStatus = document.getElementById("qr-status");
+const typeReasoning = document.getElementById("type-reasoning");
 const drawerToggle = document.getElementById("drawer-toggle");
 const studioDrawer = document.getElementById("studio-drawer");
 const keepsakeLayer = document.getElementById("keepsake-layer");
@@ -21,12 +33,20 @@ const handCursors = [
   document.getElementById("hand-cursor-1")
 ];
 
-const POEM_WORD_COUNT = 15;
-const WORD_INTERVAL_MIN_MS = 5000;
-const WORD_INTERVAL_MAX_MS = 10000;
+const POEM_WORD_COUNT_MIN = 10;
+const POEM_WORD_COUNT_MAX = 15;
+const WORD_INTERVAL_MIN_MS = 7500;
+const WORD_INTERVAL_MAX_MS = 13500;
 const POEM_REVISION_INTERVAL_MS = 20000;
-const POEM_GRID_X = [10, 30, 50, 70, 90];
-const POEM_GRID_Y = [24, 51, 78];
+const CUE_HISTORY_LIMIT = 12;
+const TYPE_FAMILY_POOL = [
+  "Fraunces",
+  "Recursive",
+  "Roboto Flex",
+  "Bodoni Moda",
+  "IM Fell English",
+  "Space Grotesk"
+];
 
 // Hold durations (in ms)
 const SUMMON_HOLD_MS = 4000;
@@ -48,139 +68,40 @@ const HAND_CONNECTIONS = [
   [13, 17], [0, 17], [17, 18], [18, 19], [19, 20]
 ];
 
-// Expression labels influence the poem and its typographic treatment.
-const emotionStyles = {
-  NEUTRAL: {
-    families: ["'DM Serif Display', serif", "'Fraunces', serif", "'Bodoni Moda', serif"],
-    style: "italic",
-    color: "#d8d8d4"
-  },
-  CURIOSITY: {
-    families: ["'Fraunces', serif", "'Bodoni Moda', serif", "'IBM Plex Mono', monospace"],
-    style: "italic",
-    color: "#d8d8d4"
-  },
-  CONFUSED: {
-    families: ["'IM Fell English', serif", "'JetBrains Mono', monospace", "'Fraunces', serif"],
-    style: "italic",
-    color: "#d8d8d4"
-  },
-  HAPPY: {
-    families: ["'Fraunces', serif", "'Mountains of Christmas', cursive", "'Henny Penny', cursive"],
-    style: "normal",
-    color: "#d8d8d4"
-  },
-  VERY_HAPPY: {
-    families: ["'Mountains of Christmas', cursive", "'Henny Penny', cursive", "'Kablammo', cursive"],
-    style: "normal",
-    color: "#d8d8d4"
-  },
-  JOY: {
-    families: ["'Mountains of Christmas', cursive", "'Henny Penny', cursive", "'Kablammo', cursive"],
-    style: "normal",
-    color: "#d8d8d4"
-  },
-  SURPRISED: {
-    families: ["'Bungee', sans-serif", "'Climate Crisis', sans-serif", "'Rubik Glitch', sans-serif"],
-    style: "normal",
-    color: "#d8d8d4"
-  },
-  WOW: {
-    families: ["'Bungee', sans-serif", "'Climate Crisis', sans-serif", "'Rubik Glitch', sans-serif"],
-    style: "normal",
-    color: "#d8d8d4"
-  },
-  ANGER: {
-    families: ["'Climate Crisis', sans-serif", "'Bungee', sans-serif", "'Rubik Glitch', sans-serif"],
-    style: "normal",
-    color: "#d8d8d4"
-  },
-  DISGUST: {
-    families: ["'Rubik Glitch', sans-serif", "'Henny Penny', cursive", "'UnifrakturCook', serif"],
-    style: "normal",
-    color: "#d8d8d4"
-  },
-  FEAR: {
-    families: ["'IM Fell English', serif", "'Rubik Glitch', sans-serif", "'JetBrains Mono', monospace"],
-    style: "italic",
-    color: "#d8d8d4"
-  },
-  SAD: {
-    families: ["'IM Fell English', serif", "'Fraunces', serif", "'UnifrakturCook', serif"],
-    style: "italic",
-    color: "#d8d8d4"
-  },
-  FOCUS: {
-    families: ["'Fira Sans', sans-serif", "'IBM Plex Mono', monospace", "'JetBrains Mono', monospace"],
-    style: "normal",
-    color: "#d8d8d4"
-  }
-};
-
-const typographyEmotions = [
-  "NEUTRAL",
-  "CURIOSITY",
-  "CONFUSED",
-  "HAPPY",
-  "VERY_HAPPY",
-  "SURPRISED",
-  "ANGER",
-  "DISGUST",
-  "FEAR",
-  "SAD",
-  "FOCUS"
-];
-
-const typefaces = {
-  "Bodoni Moda": "'Bodoni Moda', serif",
-  Bungee: "'Bungee', sans-serif",
-  "Climate Crisis": "'Climate Crisis', sans-serif",
-  "DM Serif Display": "'DM Serif Display', serif",
-  "Fira Sans": "'Fira Sans', sans-serif",
-  Fraunces: "'Fraunces', serif",
-  "Henny Penny": "'Henny Penny', cursive",
-  "IBM Plex Mono": "'IBM Plex Mono', monospace",
+const typefaceStacks = {
+  "Fraunces": "'Fraunces Variable', serif",
+  "Recursive": "'Recursive Variable', sans-serif",
+  "Roboto Flex": "'Roboto Flex Variable', sans-serif",
+  "Bodoni Moda": "'Bodoni Moda Variable', serif",
   "IM Fell English": "'IM Fell English', serif",
-  "JetBrains Mono": "'JetBrains Mono', monospace",
-  Kablammo: "'Kablammo', cursive",
-  "Mountains of Christmas": "'Mountains of Christmas', cursive",
-  "Roboto Slab": "'Roboto Slab', serif",
-  "Rubik Glitch": "'Rubik Glitch', sans-serif",
-  "Space Grotesk": "'Space Grotesk', sans-serif",
-  UnifrakturCook: "'UnifrakturCook', serif"
+  "Space Grotesk": "'Space Grotesk Variable', sans-serif"
 };
 
-const typographyMappingSchema = {
+const typeRefinementSchema = {
   type: "object",
   properties: {
-    weight: { type: "integer", minimum: 300, maximum: 900 },
-    italic: { type: "boolean" },
-    tracking: { type: "number", minimum: -0.1, maximum: 0.2 },
-    width: { type: "number", minimum: 0.7, maximum: 1.35 },
-    height: { type: "number", minimum: 0.7, maximum: 1.35 },
-    size: { type: "number", minimum: 0.75, maximum: 1.4 },
-    lift: { type: "number", minimum: -0.2, maximum: 0.2 },
-    stroke: { type: "number", minimum: 0, maximum: 1.2 },
-    case: { type: "string", enum: ["mixed", "uppercase", "small-caps"] }
-  },
-  required: ["weight", "italic", "tracking", "width", "height", "size", "lift", "stroke", "case"],
-  additionalProperties: false
-};
-
-const typographyProfileSchema = {
-  type: "object",
-  properties: {
-    baseFont: { type: "string", enum: Object.keys(typefaces) },
-    emotions: {
+    deltas: {
       type: "object",
-      properties: Object.fromEntries(
-        typographyEmotions.map((emotion) => [emotion, typographyMappingSchema])
-      ),
-      required: typographyEmotions,
+      properties: {
+        weight: { type: "number" },
+        width: { type: "number" },
+        slant: { type: "number" },
+        soft: { type: "number" },
+        wonk: { type: "number" },
+        casual: { type: "number" },
+        mono: { type: "number" },
+        grade: { type: "number" },
+        opsz: { type: "number" },
+        tracking: { type: "number" },
+        scale: { type: "number" }
+      },
+      required: ["weight", "width", "slant", "soft", "wonk", "casual", "mono", "grade", "opsz", "tracking", "scale"],
       additionalProperties: false
-    }
+    },
+    family: { type: "string", enum: ["", ...TYPE_FAMILY_POOL] },
+    reasoning: { type: "string" }
   },
-  required: ["baseFont", "emotions"],
+  required: ["deltas", "family", "reasoning"],
   additionalProperties: false
 };
 
@@ -208,8 +129,19 @@ const participants = Array.from(document.querySelectorAll(".face-text")).map((el
     completed: false,
     wordCount: 0,
     wordItems: [],
+    layoutPositions: [],
     poemWords: [],
-    typographyProfile: undefined,
+    poemWordCount: 0,
+    currentTypeState: undefined,
+    refinementStep: 0,
+    cueHistory: [],
+    previousCueCenter: undefined,
+    lastCueSampleAt: 0,
+    lastHandStyleAt: 0,
+    refinementController: undefined,
+    smoothedHandOpenness: 0,
+    handWidthNudge: 0,
+    refinementInFlight: false,
     poemStarted: false,
     nextRevisionAt: 0,
     revisionInFlight: false,
@@ -335,10 +267,8 @@ function drawHandSkeletons(hands) {
 
     const isPinch = handHoldState[idx]?.isPinching;
     const strokeColor = isPinch
-      ? "#ff78a8"
-      : idx === 0
-        ? "rgba(139, 220, 255, 0.88)"
-        : "rgba(255, 227, 110, 0.88)";
+      ? "rgba(216, 216, 212, 0.84)"
+      : "rgba(158, 158, 152, 0.72)";
 
     skeletonCtx.save();
     skeletonCtx.lineWidth = 2.5;
@@ -363,7 +293,7 @@ function drawHandSkeletons(hands) {
 
       skeletonCtx.beginPath();
       skeletonCtx.arc(x, y, isTip ? 5 : 3.2, 0, Math.PI * 2);
-      skeletonCtx.fillStyle = isTip ? "#ffffff" : strokeColor;
+      skeletonCtx.fillStyle = isTip ? "#d8d8d4" : strokeColor;
       skeletonCtx.fill();
     }
 
@@ -438,49 +368,16 @@ function detectEmotion(categories = [], previousScores = {}) {
   };
 }
 
-function parseRgb(colorStr) {
-  if (!colorStr) return [139, 220, 255];
-  if (colorStr.startsWith("#")) {
-    const hex = colorStr.slice(1);
-    return [
-      parseInt(hex.slice(0, 2), 16),
-      parseInt(hex.slice(2, 4), 16),
-      parseInt(hex.slice(4, 6), 16)
-    ];
-  }
-  const match = colorStr.match(/\d+/g);
-  return match ? match.slice(0, 3).map(Number) : [242, 198, 109];
-}
-
-function blendRgb(rgbA, rgbB, ratio = 0.5) {
-  const mixed = rgbA.map((ch, idx) => Math.round(ch + (rgbB[idx] - ch) * ratio));
-  return `rgb(${mixed.join(", ")})`;
-}
-
-// Blend typography when poem blocks overlap.
-function morphCollidedElement(containerElement, myEmotion, otherEmotion, morphSeed = 0) {
-  const effectiveOtherEmotion =
-    myEmotion === otherEmotion
-      ? (otherEmotion === "SURPRISED" ? "HAPPY" : "SURPRISED")
-      : otherEmotion;
-
-  const myStyle = emotionStyles[myEmotion] || emotionStyles.NEUTRAL;
-  const otherStyle = emotionStyles[effectiveOtherEmotion] || emotionStyles.SURPRISED;
-  const myColor = parseRgb(myStyle.color);
-  const otherColor = parseRgb(otherStyle.color);
-  const blended = blendRgb(myColor, otherColor, 0.55);
-  const morphedFont = otherStyle.families[morphSeed % otherStyle.families.length];
-
-  const svgText = containerElement.querySelector("svg text, .specimen-word, .typed-word");
-  if (svgText) {
-    svgText.style.transition = "all 0.35s cubic-bezier(0.22, 1, 0.36, 1)";
-    svgText.style.fontFamily = morphedFont;
-    svgText.style.fontStyle = otherStyle.style;
-    svgText.style.fill = blended;
-    svgText.style.color = blended;
-    svgText.style.fontWeight = "800";
-    svgText.style.transform = "scale(1.18) rotate(-2deg)";
-  }
+function morphCollidedElement(containerElement, otherTypeState, morphSeed = 0) {
+  const words = containerElement.querySelectorAll(".typed-word");
+  if (!words.length) return;
+  const family = otherTypeState?.family || TYPE_FAMILY_POOL[morphSeed % TYPE_FAMILY_POOL.length];
+  words.forEach((word, index) => {
+    word.style.fontFamily = typefaceStacks[family];
+    word.style.color = "#d8d8d4";
+    word.style.letterSpacing = `${Number.parseFloat(word.style.letterSpacing || "0") + 0.006}em`;
+    word.style.setProperty("--word-rotation", `${(index % 2 ? 1 : -1) * 1.2}deg`);
+  });
 }
 
 function faceCenter(landmarks) {
@@ -495,8 +392,8 @@ function faceCenter(landmarks) {
 function updateParticipantTypography(participant) {
   const label = participant.element.querySelector(".participant-label");
   if (label) {
-    const fontName = participant.typographyProfile?.baseFont;
-    label.textContent = `P${participant.index + 1} · ${emotionName(participant.emotion)}${fontName ? ` · ${fontName}` : ""}`;
+    const family = participant.currentTypeState?.family;
+    label.textContent = `P${participant.index + 1}${family ? ` · ${family}` : " · STILLFORM"}`;
   }
 }
 
@@ -579,10 +476,10 @@ function resolveAllCollisions() {
           a.element.classList.add("is-colliding");
           b.element.classList.add("is-colliding");
 
-          morphCollidedElement(a.contentElement, a.emotion, b.emotion, a.seed);
-          morphCollidedElement(b.contentElement, b.emotion, a.emotion, b.seed);
+          morphCollidedElement(a.contentElement, b.ref.currentTypeState, a.seed);
+          morphCollidedElement(b.contentElement, a.ref.currentTypeState, b.seed);
 
-          showToast(`💥 Collision! Morphed ${a.emotion} × ${b.emotion}`);
+          showToast("Two compositions briefly meet.");
         }
       }
     }
@@ -591,7 +488,7 @@ function resolveAllCollisions() {
 
 function stampKeepsake(participant) {
   if (participant.wordCount === 0) {
-    showToast("Let a few words arrive before keeping the poem with 👍");
+    showToast("Let a few words arrive before saving the poem.");
     return;
   }
 
@@ -606,7 +503,7 @@ function stampKeepsake(participant) {
   };
 
   const label = clone.querySelector(".participant-label");
-  if (label) label.textContent = `★ KEPT · P${participant.index + 1} (${participant.emotion})`;
+  if (label) label.textContent = `STUDY · P${participant.index + 1}`;
   keepsakeLayer.appendChild(clone);
 
   const keepsakeObj = {
@@ -616,6 +513,7 @@ function stampKeepsake(participant) {
     scale: 0.86,
     emotion: participant.emotion,
     intensity: participant.intensity,
+    poemText: participant.poemWords.slice(0, participant.poemWordCount).join(" "),
     labelPrefix: `P${participant.index + 1}`,
     isGrabbed: false,
     grabHandSlot: undefined
@@ -627,7 +525,43 @@ function stampKeepsake(participant) {
   participant.pos.x = keptPos.x < 0.5 ? 0.68 : 0.32;
   participant.pos.y = 0.36;
   participant.manuallyPlaced = false;
-  showToast(`👍 Kept P${participant.index + 1}'s poem`);
+  showToast(`Poem ${participant.index + 1} saved to the composition.`);
+}
+
+function poemTextForQr() {
+  const savedPoems = keepsakes.map((keepsake) =>
+    keepsake.poemText || [...keepsake.element.querySelectorAll(".typed-word")]
+      .map((word) => word.textContent)
+      .join(" ")
+  );
+  const currentPoems = participants
+    .filter((participant) => participant.poemWords.length)
+    .map((participant) => participant.poemWords.slice(0, participant.poemWordCount).join(" "));
+  return [...savedPoems, ...currentPoems].filter(Boolean).join("\n\n").trim();
+}
+
+async function renderPoemQr() {
+  if (!poemQrCanvas || !qrStatus) return;
+  const poemText = poemTextForQr();
+  poemQrCanvas.hidden = true;
+  qrStatus.textContent = "";
+  if (!poemText) {
+    qrStatus.textContent = "No poem was generated in this session.";
+    return;
+  }
+
+  try {
+    await QRCode.toCanvas(poemQrCanvas, poemText, {
+      width: 220,
+      margin: 1,
+      color: { dark: "#10100f", light: "#ffffff" }
+    });
+    poemQrCanvas.hidden = false;
+    qrStatus.textContent = "Scan to keep the poem.";
+  } catch (error) {
+    console.error("Could not create the local poem QR code:", error);
+    qrStatus.textContent = "The poem is ready, but its QR code could not be created.";
+  }
 }
 
 function finishInteraction() {
@@ -639,6 +573,8 @@ function finishInteraction() {
     if (p.timer) clearTimeout(p.timer);
     p.controller?.abort();
     p.revisionController?.abort();
+    p.refinementController?.abort();
+    p.generationId += 1;
     p.writing = false;
     p.isGrabbed = false;
   }
@@ -648,7 +584,8 @@ function finishInteraction() {
 
   stage.classList.add("is-finished");
   if (finaleOverlay) finaleOverlay.hidden = false;
-  showToast("👍👍 Interaction finished! Your typographic poster is complete.");
+  void renderPoemQr();
+  showToast("The poem is complete.");
   updateControls();
 }
 
@@ -656,6 +593,7 @@ function restartInteraction() {
   isSessionFinished = false;
   stage.classList.remove("is-finished");
   if (finaleOverlay) finaleOverlay.hidden = true;
+  if (poemQrCanvas) poemQrCanvas.hidden = true;
   doubleThumbStartTime = 0;
   doubleThumbTriggered = false;
   clearAll();
@@ -665,6 +603,7 @@ function resetParticipantSession(participant, hideElement = true) {
   participant.generationId += 1;
   participant.controller?.abort();
   participant.revisionController?.abort();
+  participant.refinementController?.abort();
   if (participant.timer) clearTimeout(participant.timer);
   participant.timer = undefined;
   participant.contentElement.replaceChildren();
@@ -672,7 +611,15 @@ function resetParticipantSession(participant, hideElement = true) {
   participant.wordItems = [];
   participant.wordGrab = undefined;
   participant.poemWords = [];
-  participant.typographyProfile = undefined;
+  participant.currentTypeState = undefined;
+  participant.refinementStep = 0;
+  participant.refinementInFlight = false;
+  participant.cueHistory = [];
+  participant.previousCueCenter = undefined;
+  participant.smoothedHandOpenness = 0;
+  participant.handWidthNudge = 0;
+  participant.poemWordCount = 0;
+  participant.layoutPositions = [];
   participant.poemStarted = false;
   participant.revisionInFlight = false;
   participant.nextRevisionAt = 0;
@@ -705,7 +652,7 @@ function updateStatus(message, ready = false) {
   llmStatus.classList.toggle("is-ready", ready);
   llmStatus.classList.toggle("is-error", !ready);
   if (!ready && !isSessionFinished) {
-    showToast(`⚠️ ${message}`);
+    showToast(message);
   }
 }
 
@@ -717,10 +664,9 @@ function updateLiveReadout() {
     return;
   }
 
-  vibeReadout.textContent = present.map((participant) => {
-    const hand = participant.hasHand ? "hand tracked" : "no hand";
-    return `P${participant.index + 1}: ${emotionName(participant.emotion)} (${Math.round(participant.intensity * 100)}%) · ${hand}`;
-  }).join("  |  ");
+  vibeReadout.textContent = present.map((participant) =>
+    `${participant.hasHand ? "Face + gesture present" : "Face present"}`
+  ).join("  ·  ");
 }
 
 function updateSessionStatus() {
@@ -733,7 +679,7 @@ function updateSessionStatus() {
   }
   if (active) {
     updateStatus(`Writing a poem (${active} active)`, true);
-    showToast("A poem is arriving slowly · Pinch 🤏 a word to move it");
+    showToast("The poem is arriving slowly.");
     return;
   }
 
@@ -744,8 +690,8 @@ function updateSessionStatus() {
     return;
   }
   if (completed) {
-    updateStatus("Poem complete · expressions will keep reshaping it", true);
-    showToast("Pinch 🤏 any word to move it · your expression will reshape the poem");
+    updateStatus("Poem complete · the composition remains open", true);
+    showToast("The poem remains open to touch.");
   }
 }
 
@@ -753,7 +699,7 @@ async function checkOllama() {
   const model = modelInput ? modelInput.value.trim() : "";
   if (!model) {
     selectedModel = undefined;
-    updateStatus("Enter a local model name in ⚙ Studio");
+    updateStatus("Enter a local model name in Studio.");
     return false;
   }
 
@@ -773,7 +719,7 @@ async function checkOllama() {
     }
 
     selectedModel = installedModel.name;
-    updateStatus(`Local vision model ready · ${selectedModel}`, true);
+    updateStatus(`Local model ready · ${selectedModel}`, true);
     return true;
   } catch (error) {
     updateStatus("Ollama offline · using an offline poem until it reconnects");
@@ -806,97 +752,95 @@ const fallbackPoems = {
   FOCUS: "One clear thread crosses the noise and finds its way through the center, then settles."
 };
 
-function poemWordsFrom(rawText, emotion) {
+function poemWordsFrom(rawText, emotion, wordCount = POEM_WORD_COUNT_MAX) {
   const words = (rawText || "")
     .replace(/^\s*(?:poem|verse)\s*:\s*/i, "")
     .match(/[A-Za-z]+(?:['’-][A-Za-z]+)*[.,!?;:]?/g) ?? [];
   const fallback = fallbackPoems[emotion] || fallbackPoems.NEUTRAL;
   const fallbackWords = fallback.match(/[A-Za-z]+(?:['’-][A-Za-z]+)*/g);
-  const poem = words.slice(0, POEM_WORD_COUNT);
-  while (poem.length < POEM_WORD_COUNT) {
+  const poem = words.slice(0, wordCount);
+  while (poem.length < wordCount) {
     poem.push(fallbackWords[poem.length % fallbackWords.length]);
   }
   return poem;
 }
 
-const fallbackEmotionTypography = {
-  NEUTRAL: { weight: 450, italic: false, tracking: 0, width: 1, height: 1, size: 1, lift: 0, stroke: 0, case: "mixed" },
-  CURIOSITY: { weight: 460, italic: true, tracking: 0.025, width: 0.98, height: 1.06, size: 1.03, lift: -0.025, stroke: 0, case: "mixed" },
-  CONFUSED: { weight: 420, italic: false, tracking: 0.1, width: 0.94, height: 0.96, size: 0.98, lift: 0, stroke: 0.05, case: "mixed" },
-  HAPPY: { weight: 620, italic: false, tracking: 0.015, width: 1.03, height: 1.04, size: 1.04, lift: 0, stroke: 0.12, case: "mixed" },
-  VERY_HAPPY: { weight: 820, italic: false, tracking: 0.025, width: 1.08, height: 1.1, size: 1.12, lift: -0.02, stroke: 0.2, case: "uppercase" },
-  SURPRISED: { weight: 700, italic: false, tracking: 0.035, width: 1.1, height: 1.16, size: 1.12, lift: -0.06, stroke: 0.15, case: "uppercase" },
-  ANGER: { weight: 850, italic: false, tracking: -0.025, width: 0.94, height: 0.96, size: 1.06, lift: 0, stroke: 0.55, case: "uppercase" },
-  DISGUST: { weight: 520, italic: true, tracking: 0.035, width: 0.9, height: 0.92, size: 0.98, lift: 0.035, stroke: 0.1, case: "mixed" },
-  FEAR: { weight: 360, italic: true, tracking: 0.075, width: 0.9, height: 1.06, size: 1.02, lift: -0.04, stroke: 0, case: "mixed" },
-  SAD: { weight: 380, italic: true, tracking: 0.025, width: 0.98, height: 0.92, size: 0.98, lift: 0.035, stroke: 0, case: "mixed" },
-  FOCUS: { weight: 640, italic: false, tracking: -0.015, width: 0.98, height: 1.04, size: 1, lift: -0.02, stroke: 0.12, case: "mixed" }
-};
-
-function fallbackTypographyProfile() {
+function makeNeutralTypeState() {
   return {
-    baseFont: "Fraunces",
-    emotions: Object.fromEntries(
-      typographyEmotions.map((emotion) => [emotion, { ...fallbackEmotionTypography[emotion] }])
-    )
+    family: "Roboto Flex",
+    weight: 450,
+    width: 100,
+    slant: 0,
+    soft: 0,
+    wonk: 0,
+    casual: 0,
+    mono: 0,
+    grade: 0,
+    opsz: 14,
+    tracking: 0,
+    scale: 1
   };
 }
 
-function parseTypographyProfile(rawResponse) {
-  const jsonStart = rawResponse.indexOf("{");
-  const jsonEnd = rawResponse.lastIndexOf("}");
-  if (jsonStart < 0 || jsonEnd <= jsonStart) {
-    throw new Error("Typography response did not contain a JSON object");
-  }
-
-  const parsed = JSON.parse(rawResponse.slice(jsonStart, jsonEnd + 1));
-  if (!Object.hasOwn(typefaces, parsed.baseFont)) {
-    throw new Error(`Unknown base typeface: ${parsed.baseFont}`);
-  }
-
-  const emotions = {};
-  for (const emotion of typographyEmotions) {
-    const mapping = parsed.emotions?.[emotion];
-    if (!mapping || typeof mapping.italic !== "boolean" ||
-        !["mixed", "uppercase", "small-caps"].includes(mapping.case)) {
-      throw new Error(`Invalid typography mapping for ${emotion}`);
-    }
-
-    for (const property of ["weight", "tracking", "width", "height", "size", "lift", "stroke"]) {
-      if (typeof mapping[property] !== "number" || !Number.isFinite(mapping[property])) {
-        throw new Error(`Invalid ${property} value in ${emotion} typography mapping`);
-      }
-    }
-
-    emotions[emotion] = {
-      weight: Math.round(Math.max(300, Math.min(900, mapping.weight))),
-      italic: mapping.italic,
-      tracking: Math.max(-0.1, Math.min(0.2, mapping.tracking)),
-      width: Math.max(0.7, Math.min(1.35, mapping.width)),
-      height: Math.max(0.7, Math.min(1.35, mapping.height)),
-      size: Math.max(0.75, Math.min(1.4, mapping.size)),
-      lift: Math.max(-0.2, Math.min(0.2, mapping.lift)),
-      stroke: Math.max(0, Math.min(1.2, mapping.stroke)),
-      case: mapping.case
-    };
-  }
-
-  emotions.CURIOSITY.italic = true;
-  emotions.HAPPY.weight = Math.min(760, emotions.HAPPY.weight);
-  emotions.VERY_HAPPY.weight = Math.max(
-    emotions.VERY_HAPPY.weight,
-    emotions.HAPPY.weight + 100
-  );
-  emotions.NEUTRAL.tracking = Math.min(0.12, emotions.NEUTRAL.tracking);
-  emotions.CONFUSED.tracking = Math.min(
-    0.2,
-    Math.max(emotions.CONFUSED.tracking, emotions.NEUTRAL.tracking + 0.04)
-  );
-
-  return { baseFont: parsed.baseFont, emotions };
+function clamp(value, min, max) {
+  return Math.max(min, Math.min(max, value));
 }
 
-function makePoemPrompt(emotion, revision = false, fixedWords = []) {
+function cueSummary(participant) {
+  const fields = ["valence", "tension", "curiosity", "stillness", "handPresence", "handOpenness", "twoHandDistance", "pinching"];
+  const summary = Object.fromEntries(fields.map((field) => [field, 0]));
+  if (!participant.cueHistory.length) return summary;
+  for (const sample of participant.cueHistory) {
+    for (const field of fields) summary[field] += sample[field] ?? 0;
+  }
+  for (const field of fields) summary[field] /= participant.cueHistory.length;
+  return summary;
+}
+
+function recordCueSample(participant, categories, center, hands) {
+  const openness = handOpenness(participant.hand?.landmarks) ?? 0;
+  participant.smoothedHandOpenness += (openness - participant.smoothedHandOpenness) * 0.08;
+  const distance = hands.length === 2
+    ? Math.hypot(hands[0].center.x - hands[1].center.x, hands[0].center.y - hands[1].center.y)
+    : 0;
+  const targetWidthNudge = hands.length === 2 ? clamp((distance - 0.38) * 0.035, -0.018, 0.018) : 0;
+  participant.handWidthNudge += (targetWidthNudge - participant.handWidthNudge) * 0.06;
+  const now = performance.now();
+  if (participant.currentTypeState &&
+      now - participant.lastHandStyleAt > 250 &&
+      (participant.poemStarted || participant.wordCount > 0)) {
+    participant.lastHandStyleAt = now;
+    styleAllPoemWords(participant);
+  }
+  if (now - participant.lastCueSampleAt < 700) return;
+  participant.lastCueSampleAt = now;
+
+  const smile = (categoryScore(categories, "mouthSmileLeft") + categoryScore(categories, "mouthSmileRight")) / 2;
+  const frown = (categoryScore(categories, "mouthFrownLeft") + categoryScore(categories, "mouthFrownRight")) / 2;
+  const browDown = (categoryScore(categories, "browDownLeft") + categoryScore(categories, "browDownRight")) / 2;
+  const browInnerUp = categoryScore(categories, "browInnerUp");
+  const browOuterUp = (categoryScore(categories, "browOuterUpLeft") + categoryScore(categories, "browOuterUpRight")) / 2;
+  const eyeWide = (categoryScore(categories, "eyeWideLeft") + categoryScore(categories, "eyeWideRight")) / 2;
+  const mouthPress = (categoryScore(categories, "mouthPressLeft") + categoryScore(categories, "mouthPressRight")) / 2;
+  const movement = participant.previousCueCenter
+    ? Math.hypot(center.x - participant.previousCueCenter.x, center.y - participant.previousCueCenter.y)
+    : 0;
+  participant.previousCueCenter = center;
+
+  participant.cueHistory.push({
+    valence: clamp((smile - frown + 1) / 2, 0, 1),
+    tension: clamp(browDown * 0.6 + mouthPress * 0.4, 0, 1),
+    curiosity: clamp(eyeWide * 0.45 + browInnerUp * 0.3 + browOuterUp * 0.25, 0, 1),
+    stillness: clamp(1 - movement * 35, 0, 1),
+    handPresence: participant.hand ? 1 : 0,
+    handOpenness: participant.smoothedHandOpenness,
+    twoHandDistance: distance,
+    pinching: participant.hand && handHoldState[participant.hand.slotIndex]?.isPinching ? 1 : 0
+  });
+  if (participant.cueHistory.length > CUE_HISTORY_LIMIT) participant.cueHistory.shift();
+}
+
+function makePoemPrompt(emotion, wordCount, revision = false, fixedWords = []) {
   return [
     revision
       ? `Revise only the unrevealed ending as the person's expression shifts toward ${emotionName(emotion).toLowerCase()}. Keep this displayed opening fixed, verbatim, and in order: "${fixedWords.join(" ")}".`
@@ -908,32 +852,29 @@ function makePoemPrompt(emotion, revision = false, fixedWords = []) {
     "A lighthearted mood can stay playful and bright while still carrying vulnerability, longing, or genuine meaning.",
     "Treat facial expression as an uncertain mood cue; do not invent private facts about the person.",
     "Avoid generic abstractions, filler, clichés, and stock motifs such as souls, dreams, stars, whispers, echoes, darkness, or light.",
-    `Return exactly ${POEM_WORD_COUNT} English words as one poem, with no title, explanation, or line breaks. In a revision, include the fixed opening words verbatim and in order.`
+    `Return exactly ${wordCount} English words as one poem, with no title, explanation, or line breaks. In a revision, include the fixed opening words verbatim and in order.`
   ].join(" ");
 }
 
-function makeTypographyPrompt(emotion) {
-  const fontNames = Object.keys(typefaces).join(", ");
-  const emotionList = typographyEmotions.join(", ");
+function makeTypeRefinementPrompt(participant) {
+  const state = participant.currentTypeState;
   return [
-    `Select one baseFont from this exact installed-font list: ${fontNames}.`,
-    `Use visual cues from clothing, styling, color, and overall presentation alongside the ${emotionName(emotion).toLowerCase()} expression to make an original typeface association.`,
-    "Do not infer identity, personality, or other private facts. If clothing is not visible, use only the visual mood of the frame.",
-    `Invent a distinct typographic mapping for each emotion: ${emotionList}.`,
-    "Use your own emotional associations for weight, italic, tracking, width, height, size, lift, stroke, and case.",
-    "Make VERY_HAPPY heavier than HAPPY, make CURIOSITY italic, and give CONFUSED wider tracking than NEUTRAL; decide the other mappings yourself.",
-    "Treat width and height as scale multipliers; lift as em units for superscript or subscript placement; stroke as px; case must be mixed, uppercase, or small-caps.",
-    "Choose numeric values in these ranges: weight 300–900, tracking -0.1–0.2, width and height 0.7–1.35, size 0.75–1.4, lift -0.2–0.2, stroke 0–1.2.",
-    "Return only JSON matching the supplied schema, with a complete mapping for every listed emotion."
+    "Evolve this poem's typography through incremental deltas; preserve and refine the accumulated state rather than replacing it.",
+    `Current type state: ${JSON.stringify(state)}.`,
+    `Rolling average facial and hand cues (local, uncertain measures): ${JSON.stringify(cueSummary(participant))}.`,
+    `Refinement ${participant.refinementStep + 1} of ${participant.poemWordCount}; early changes may explore boldly, later changes must be delicate micro-adjustments.`,
+    "Use the history as an indirect visual signal. Avoid literal emotion-to-style rules and do not infer identity or personality.",
+    "Return signed numeric deltas, an optional family choice, and one short poetic sentence explaining the typographic choice.",
+    `Allowed families: ${TYPE_FAMILY_POOL.join(", ")}. Use an empty family string to keep the current family.`
   ].join(" ");
 }
 
-async function requestPoem(emotion, signal, revision = false, previousWords = []) {
-  if (!ollamaReady) return poemWordsFrom("", emotion);
+async function requestPoem(emotion, wordCount, signal, revision = false, previousWords = []) {
+  if (!ollamaReady) return poemWordsFrom("", emotion, wordCount);
   const imageBase64 = captureWebcamBase64();
   const payload = {
     model: selectedModel ?? modelInput.value.trim(),
-    prompt: makePoemPrompt(emotion, revision, previousWords),
+    prompt: makePoemPrompt(emotion, wordCount, revision, previousWords),
     stream: false,
     options: { num_predict: 90, temperature: 0.9 }
   };
@@ -947,84 +888,212 @@ async function requestPoem(emotion, signal, revision = false, previousWords = []
   });
   if (!response.ok) throw new Error(`Ollama returned ${response.status}`);
   const data = await response.json();
-  return poemWordsFrom(data.response, emotion);
+  return poemWordsFrom(data.response, emotion, wordCount);
 }
 
-async function requestTypographyProfile(emotion, signal) {
-  if (!ollamaReady) return fallbackTypographyProfile();
+function parseTypeRefinement(rawResponse) {
+  try {
+    const jsonStart = rawResponse.indexOf("{");
+    const jsonEnd = rawResponse.lastIndexOf("}");
+    if (jsonStart < 0 || jsonEnd <= jsonStart) throw new Error("Missing JSON object");
+    const parsed = JSON.parse(rawResponse.slice(jsonStart, jsonEnd + 1));
+    const keys = ["weight", "width", "slant", "soft", "wonk", "casual", "mono", "grade", "opsz", "tracking", "scale"];
+    if (!parsed.deltas || !keys.every((key) => Number.isFinite(parsed.deltas[key]))) {
+      throw new Error("Incomplete type delta");
+    }
+    if (parsed.family !== "" && !TYPE_FAMILY_POOL.includes(parsed.family)) {
+      throw new Error("Unknown type family");
+    }
+    if (typeof parsed.reasoning !== "string" || !parsed.reasoning.trim()) {
+      throw new Error("Missing typographic reasoning");
+    }
+    const limits = {
+      weight: 120, width: 20, slant: 4, soft: 20, wonk: 0.25,
+      casual: 0.3, mono: 0.3, grade: 30, opsz: 12, tracking: 0.025, scale: 0.12
+    };
+    const deltas = Object.fromEntries(keys.map((key) => [
+      key,
+      clamp(parsed.deltas[key], -limits[key], limits[key])
+    ]));
+    return {
+      deltas,
+      family: parsed.family,
+      reasoning: parsed.reasoning.trim().replace(/\s+/g, " ").slice(0, 180)
+    };
+  } catch (error) {
+    throw new Error(`Invalid typography JSON: ${error.message}`);
+  }
+}
 
-  const payload = {
-    model: selectedModel ?? modelInput.value.trim(),
-    prompt: makeTypographyPrompt(emotion),
-    format: typographyProfileSchema,
-    stream: false,
-    options: { num_predict: 1600, temperature: 0.35 }
+function fallbackTypeRefinement(participant) {
+  const cues = cueSummary(participant);
+  const early = participant.refinementStep < 5;
+  const fallbackFamilies = { 2: "Fraunces", 5: "Recursive", 8: "Bodoni Moda" };
+  return {
+    deltas: {
+      weight: (cues.tension - 0.35) * 32,
+      width: (cues.curiosity - 0.45) * 9,
+      slant: (0.5 - cues.stillness) * 2.2,
+      soft: (0.55 - cues.tension) * 8,
+      wonk: cues.curiosity * 0.06,
+      casual: (cues.valence - 0.5) * 0.12,
+      mono: cues.tension * 0.08,
+      grade: (cues.valence - 0.5) * 10,
+      opsz: (cues.handPresence - 0.3) * 4,
+      tracking: (cues.handOpenness - 0.5) * 0.026,
+      scale: (cues.stillness - 0.5) * 0.04
+    },
+    family: fallbackFamilies[participant.refinementStep] || "",
+    reasoning: early
+      ? "The form opens wider, testing how much space a feeling can hold."
+      : "A quieter adjustment lets the accumulated rhythm settle into the letters."
   };
-  const imageBase64 = captureWebcamBase64();
-  if (imageBase64) payload.images = [imageBase64];
+}
 
+async function requestTypeRefinement(participant, signal) {
+  if (!ollamaReady) return fallbackTypeRefinement(participant);
   const response = await fetch("/api/ollama/api/generate", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     signal,
-    body: JSON.stringify(payload)
+    body: JSON.stringify({
+      model: selectedModel ?? modelInput.value.trim(),
+      prompt: makeTypeRefinementPrompt(participant),
+      format: typeRefinementSchema,
+      stream: false,
+      options: { num_predict: 180, temperature: 0.55 }
+    })
   });
   if (!response.ok) throw new Error(`Ollama returned ${response.status}`);
   const data = await response.json();
-  if (typeof data.response !== "string") {
-    throw new Error("Typography response did not contain text");
-  }
-  return parseTypographyProfile(data.response);
+  if (typeof data.response !== "string") throw new Error("Typography response did not contain text");
+  return parseTypeRefinement(data.response);
 }
 
-function stylePoemWord(element, participant) {
-  const profile = participant.typographyProfile || fallbackTypographyProfile();
-  const style = profile.emotions[participant.emotion] || profile.emotions.NEUTRAL;
+function applyTypeStateToWord(element, participant) {
+  const state = participant.currentTypeState;
+  const family = typefaceStacks[state.family] || typefaceStacks["Roboto Flex"];
   const baseSize = Math.min(38, Math.max(16, window.innerWidth * 0.024));
   const lengthScale = Math.min(1, 9 / element.textContent.length);
 
   element.style.color = "#d8d8d4";
-  element.style.fontFamily = typefaces[profile.baseFont] || typefaces.Fraunces;
-  element.style.fontStyle = style.italic ? "italic" : "normal";
-  element.style.fontWeight = String(style.weight);
-  element.style.fontSize = `${Math.max(10, baseSize * style.size * lengthScale)}px`;
-  element.style.fontVariant = style.case === "small-caps" ? "small-caps" : "normal";
-  element.style.textTransform = style.case === "uppercase" ? "uppercase" : "none";
-  element.style.letterSpacing = `${style.tracking}em`;
-  element.style.webkitTextStrokeWidth = `${style.stroke}px`;
-  element.style.webkitTextStrokeColor = "#d8d8d4";
-  element.style.setProperty("--type-scale-x", String(style.width));
-  element.style.setProperty("--type-scale-y", String(style.height));
-  element.style.setProperty("--type-lift", `${style.lift}em`);
+  element.style.fontFamily = family;
+  element.style.fontStyle = state.slant < -2 ? "italic" : "normal";
+  element.style.fontWeight = String(Math.round(state.weight));
+  element.style.fontSize = `${Math.max(10, baseSize * lengthScale)}px`;
+  element.style.fontStretch = `${clamp(100 + (state.width - 100) * 0.3 + participant.handWidthNudge * 100, 80, 120)}%`;
+  element.style.letterSpacing = `${state.tracking + participant.smoothedHandOpenness * 0.008}em`;
+  element.style.fontVariationSettings = state.family === "Fraunces"
+    ? `"wght" ${state.weight}, "opsz" ${state.opsz}, "SOFT" ${state.soft}, "WONK" ${state.wonk}`
+    : state.family === "Recursive"
+      ? `"MONO" ${state.mono}, "CASL" ${state.casual}, "wght" ${state.weight}, "slnt" ${state.slant}`
+      : state.family === "Roboto Flex"
+        ? `"wght" ${state.weight}, "wdth" ${clamp(state.width + participant.handWidthNudge * 100, 25, 151)}, "slnt" ${state.slant}, "GRAD" ${state.grade}`
+        : "normal";
+  element.style.setProperty("--type-scale-x", String(state.scale * state.width / 100));
+  element.style.setProperty("--type-scale-y", String(state.scale));
+}
+
+function stylePoemWord(element, participant) {
+  applyTypeStateToWord(element, participant);
+}
+
+function styleAllPoemWords(participant) {
+  for (const item of participant.wordItems) {
+    if (item?.element) stylePoemWord(item.element, participant);
+  }
+}
+
+function organicPosition(participant) {
+  let candidate = { x: 0.5, y: 0.5 };
+  let bestDistance = -1;
+  for (let attempt = 0; attempt < 36; attempt++) {
+    const next = {
+      x: 0.1 + Math.random() * 0.8,
+      y: 0.16 + Math.random() * 0.68
+    };
+    const nearest = participant.layoutPositions.reduce((distance, point) =>
+      Math.min(distance, Math.hypot((next.x - point.x) * 1.1, next.y - point.y)), Infinity);
+    if (nearest > bestDistance) {
+      candidate = next;
+      bestDistance = nearest;
+    }
+    if (nearest > 0.16) break;
+  }
+  participant.layoutPositions.push(candidate);
+  return candidate;
+}
+
+async function refineTypography(participant, sessionId) {
+  if (participant.refinementInFlight || participant.generationId !== sessionId) return;
+  participant.refinementInFlight = true;
+  const controller = new AbortController();
+  participant.refinementController = controller;
+  let refinement;
+  try {
+    refinement = await requestTypeRefinement(participant, controller.signal);
+  } catch (error) {
+    if (error.name === "AbortError" || participant.generationId !== sessionId) return;
+    console.warn("Local typography refinement unavailable; applying a smooth fallback:", error);
+    refinement = fallbackTypeRefinement(participant);
+  } finally {
+    if (participant.refinementController === controller) {
+      participant.refinementInFlight = false;
+      participant.refinementController = undefined;
+    }
+  }
+  if (participant.generationId !== sessionId) return;
+
+  const state = participant.currentTypeState;
+  const progress = participant.refinementStep / Math.max(1, participant.poemWordCount - 1);
+  const damping = 0.94 - progress * 0.8;
+  const limits = {
+    weight: [100, 1000], width: [75, 135], slant: [-10, 0], soft: [0, 100],
+    wonk: [0, 1], casual: [0, 1], mono: [0, 1], grade: [-200, 150],
+    opsz: [8, 144], tracking: [-0.08, 0.14], scale: [0.72, 1.35]
+  };
+  for (const [key, delta] of Object.entries(refinement.deltas)) {
+    const [min, max] = limits[key];
+    if (min !== undefined) state[key] = clamp(state[key] + delta * damping, min, max);
+  }
+  const familyMayChange = participant.refinementStep <= 8 && participant.refinementStep % 3 === 2;
+  const familyChanged = familyMayChange && refinement.family && refinement.family !== state.family;
+  if (familyChanged) state.family = refinement.family;
+  participant.refinementStep += 1;
+  styleAllPoemWords(participant);
+  if (familyChanged) {
+    for (const item of participant.wordItems) {
+      if (!item?.element) continue;
+      item.element.classList.add("is-family-shifting");
+      requestAnimationFrame(() => item.element.classList.remove("is-family-shifting"));
+    }
+  }
+  updateParticipantTypography(participant);
+  if (typeReasoning) typeReasoning.textContent = refinement.reasoning;
 }
 
 function revealPoemWord(participant, index) {
-  const rowIndex = Math.floor(index / 5);
-  let row = participant.contentElement.querySelector(`[data-row="${rowIndex}"]`);
-  if (!row) {
-    row = document.createElement("div");
-    row.className = "poem-row";
-    row.dataset.row = String(rowIndex);
-    row.style.top = `${POEM_GRID_Y[rowIndex]}%`;
-    participant.contentElement.appendChild(row);
-  }
-
   const element = document.createElement("span");
+  const position = organicPosition(participant);
   element.className = "typed-word";
   element.textContent = participant.poemWords[index];
   element.setAttribute("aria-label", participant.poemWords[index]);
   element.dataset.dragX = "0";
   element.dataset.dragY = "0";
-  element.style.left = `${POEM_GRID_X[index % POEM_GRID_X.length]}%`;
+  element.style.left = `${position.x * 100}%`;
+  element.style.top = `${position.y * 100}%`;
+  element.style.setProperty("--word-rotation", `${(Math.random() * 8 - 4).toFixed(2)}deg`);
+  element.style.setProperty("--local-scale-x", String(0.84 + Math.random() * 0.32));
+  element.style.setProperty("--local-scale-y", String(0.9 + Math.random() * 0.2));
   stylePoemWord(element, participant);
-  row.appendChild(element);
+  participant.contentElement.appendChild(element);
   participant.wordItems[index] = { element };
   participant.wordCount = index + 1;
   updateParticipantTypography(participant);
 }
 
 function scheduleNextWord(participant, sessionId) {
-  if (participant.wordCount >= POEM_WORD_COUNT) {
+  if (participant.wordCount >= participant.poemWordCount) {
     participant.writing = false;
     participant.completed = true;
     participant.timer = undefined;
@@ -1041,34 +1110,24 @@ function scheduleNextWord(participant, sessionId) {
       scheduleNextWord(participant, sessionId);
       return;
     }
-    revealPoemWord(participant, participant.wordCount);
+    const index = participant.wordCount;
+    revealPoemWord(participant, index);
+    void refineTypography(participant, sessionId);
     scheduleNextWord(participant, sessionId);
   }, delay);
 }
 
 async function beginPoem(participant, sessionId) {
   try {
-    participant.typographyProfile = await requestTypographyProfile(
+    participant.poemWords = await requestPoem(
       participant.emotion,
+      participant.poemWordCount,
       participant.controller.signal
     );
-    updateParticipantTypography(participant);
-    showToast(`Typeface chosen: ${participant.typographyProfile.baseFont}`);
-  } catch (error) {
-    if (error.name === "AbortError" || participant.generationId !== sessionId) return;
-    console.error("Could not generate the local typography profile:", error);
-    participant.typographyProfile = fallbackTypographyProfile();
-    updateParticipantTypography(participant);
-    showToast("Typography mapping unavailable; using an expressive local fallback.");
-  }
-  if (participant.generationId !== sessionId) return;
-
-  try {
-    participant.poemWords = await requestPoem(participant.emotion, participant.controller.signal);
   } catch (error) {
     if (error.name === "AbortError" || participant.generationId !== sessionId) return;
     console.error("Could not generate the local poem:", error);
-    participant.poemWords = poemWordsFrom("", participant.emotion);
+    participant.poemWords = poemWordsFrom("", participant.emotion, participant.poemWordCount);
     showToast("Local poem generation failed; showing an offline poem instead.");
   }
   if (participant.generationId !== sessionId) return;
@@ -1077,8 +1136,8 @@ async function beginPoem(participant, sessionId) {
 }
 
 async function revisePoem(participant) {
-  if (!participant.poemStarted || participant.poemWords.length < POEM_WORD_COUNT ||
-      participant.wordCount >= POEM_WORD_COUNT || participant.revisionInFlight ||
+  if (!participant.poemStarted || participant.poemWords.length < participant.poemWordCount ||
+      participant.wordCount >= participant.poemWordCount || participant.revisionInFlight ||
       !participant.hasFace || isPaused) return;
   participant.revisionInFlight = true;
   participant.nextRevisionAt = performance.now() + POEM_REVISION_INTERVAL_MS;
@@ -1088,6 +1147,7 @@ async function revisePoem(participant) {
   try {
     const revisedWords = await requestPoem(
       emotion,
+      participant.poemWordCount,
       controller.signal,
       true,
       participant.poemWords.slice(0, participant.wordCount)
@@ -1095,10 +1155,10 @@ async function revisePoem(participant) {
     if (controller.signal.aborted) return;
     participant.poemWords.splice(
       participant.wordCount,
-      POEM_WORD_COUNT - participant.wordCount,
+      participant.poemWordCount - participant.wordCount,
       ...revisedWords.slice(participant.wordCount)
     );
-    showToast(`The poem is shifting with your ${emotionName(emotion).toLowerCase()} expression`);
+    showToast("The poem is revising around the accumulated cues.");
   } catch (error) {
     if (error.name !== "AbortError") {
       console.error("Could not revise the local poem:", error);
@@ -1115,8 +1175,19 @@ async function startWritingForParticipant(participant) {
   participant.generationId += 1;
   participant.wordCount = 0;
   participant.wordItems = [];
+  participant.layoutPositions = [];
   participant.poemWords = [];
-  participant.typographyProfile = undefined;
+  participant.poemWordCount = POEM_WORD_COUNT_MIN +
+    Math.floor(Math.random() * (POEM_WORD_COUNT_MAX - POEM_WORD_COUNT_MIN + 1));
+  participant.currentTypeState = makeNeutralTypeState();
+  participant.refinementStep = 0;
+  participant.cueHistory = [];
+  participant.previousCueCenter = undefined;
+  participant.lastCueSampleAt = 0;
+  participant.lastHandStyleAt = 0;
+  participant.smoothedHandOpenness = 0;
+  participant.handWidthNudge = 0;
+  participant.refinementInFlight = false;
   participant.error = undefined;
   participant.completed = false;
   participant.poemStarted = true;
@@ -1126,7 +1197,8 @@ async function startWritingForParticipant(participant) {
   participant.contentElement.replaceChildren();
   participant.controller = new AbortController();
 
-  showToast(`A poem is forming for P${participant.index + 1} · one word every 5–10 seconds`);
+  if (typeReasoning) typeReasoning.textContent = "";
+  showToast("A poem is forming, one word at a time.");
   void beginPoem(participant, participant.generationId);
   updateControls();
   updateSessionStatus();
@@ -1164,7 +1236,8 @@ function clearAll() {
     participant.remixCount = 0;
   }
   updateStatus("Stage cleared", true);
-  showToast("Stage cleared · a new poem will begin when someone enters the frame");
+  if (typeReasoning) typeReasoning.textContent = "";
+  showToast("A new poem will begin when someone enters the frame.");
   updateControls();
 }
 
@@ -1201,7 +1274,7 @@ function matchHandsToFaces(gestureResults, faces) {
   return hands;
 }
 
-function updateHandCursorAndGestures(hands, detectedFaceCount) {
+function updateHandCursorAndGestures(hands) {
   if (isSessionFinished) return;
   const now = performance.now();
 
@@ -1222,9 +1295,9 @@ function updateHandCursorAndGestures(hands, detectedFaceCount) {
       cursor.hidden = false;
       cursor.style.left = `${hands[i].center.x * 100}%`;
       cursor.style.top = `${hands[i].center.y * 100}%`;
-      cursor.querySelector(".hand-badge").textContent = "👍";
+      cursor.querySelector(".hand-badge").textContent = "";
       const ringFill = cursor.querySelector(".progress-ring-fill");
-      ringFill.style.stroke = "#f2c66d";
+      ringFill.style.stroke = "#d8d8d4";
       ringFill.style.strokeDashoffset = RING_CIRCUMFERENCE * (1 - progress);
     }
 
@@ -1238,7 +1311,6 @@ function updateHandCursorAndGestures(hands, detectedFaceCount) {
     doubleThumbTriggered = false;
   }
 
-  const twoHandsInFrame = hands.length === 2 && detectedFaceCount <= 1;
   for (let i = 0; i < 2; i++) updatePinchState(hands[i], i, now);
 
   for (let i = 0; i < 2; i++) {
@@ -1296,7 +1368,7 @@ function updateHandCursorAndGestures(hands, detectedFaceCount) {
         : hand.gesture;
 
     if (pinching) {
-      if (badge) badge.textContent = "🤏";
+      if (badge) badge.textContent = "";
       if (ringFill) ringFill.style.strokeDashoffset = RING_CIRCUMFERENCE;
       hold.gesture = null;
 
@@ -1336,6 +1408,10 @@ function updateHandCursorAndGestures(hands, detectedFaceCount) {
         grab.element.dataset.dragY = String(dragY);
         grab.element.style.setProperty("--drag-x", `${dragX}px`);
         grab.element.style.setProperty("--drag-y", `${dragY}px`);
+        const slant = clamp(Number.parseFloat(grab.element.style.getPropertyValue("--local-slant") || "0") + (y - grab.lastY) * 0.018, -4, 4);
+        const scaleX = clamp(Number.parseFloat(grab.element.style.getPropertyValue("--local-scale-x") || "1") + (x - grab.lastX) * 0.00025, 0.78, 1.24);
+        grab.element.style.setProperty("--local-slant", `${slant}deg`);
+        grab.element.style.setProperty("--local-scale-x", String(scaleX));
         grab.lastX = x;
         grab.lastY = y;
       } else {
@@ -1397,15 +1473,11 @@ function updateHandCursorAndGestures(hands, detectedFaceCount) {
       if (ringFill) ringFill.style.strokeDashoffset = RING_CIRCUMFERENCE * (1 - progress);
 
       if (effectiveGesture === "Open_Palm") {
-        if (badge) badge.textContent = "✋";
-        if (ringFill) ringFill.style.stroke = "#f2c66d";
-        if (!hold.triggered) {
-          const secsLeft = Math.max(0.1, (requiredMs - elapsed) / 1000).toFixed(1);
-          showToast(`Hold ✋ steady… ${secsLeft}s`);
-        }
+        if (badge) badge.textContent = "";
+        if (ringFill) ringFill.style.stroke = "#d8d8d4";
       } else if (effectiveGesture === "Thumb_Up") {
-        if (badge) badge.textContent = "👍";
-        if (ringFill) ringFill.style.stroke = "#a8d3aa";
+        if (badge) badge.textContent = "";
+        if (ringFill) ringFill.style.stroke = "#d8d8d4";
       }
 
       if (progress >= 1 && !hold.triggered) {
@@ -1424,11 +1496,7 @@ function updateHandCursorAndGestures(hands, detectedFaceCount) {
       hold.triggered = false;
       if (ringFill) ringFill.style.strokeDashoffset = RING_CIRCUMFERENCE;
       if (badge) {
-        badge.textContent =
-          twoHandsInFrame ? "🙌" :
-          effectiveGesture === "Closed_Fist" ? "✊" :
-          effectiveGesture === "Open_Palm" ? "🖐️" :
-          effectiveGesture === "Victory" ? "✌️" : "✦";
+        badge.textContent = "";
       }
     }
   }
@@ -1576,8 +1644,11 @@ function predictWebcam() {
     }
 
     const detectedHands = matchHandsToFaces(gestureResults, faces);
+    for (const face of faces) {
+      recordCueSample(face.participant, face.blendshapes, face.center, detectedHands);
+    }
     drawHandSkeletons(detectedHands);
-    updateHandCursorAndGestures(detectedHands, faces.length);
+    updateHandCursorAndGestures(detectedHands);
 
     for (const participant of participants) {
       const hand = participant.hand;

@@ -1,10 +1,14 @@
 :root {
   color-scheme: dark;
-  font-family: "Space Grotesk", sans-serif;
+  --ink: #10100f;
+  --bone: #d8d8d4;
+  --muted: #9e9e98;
+  --hairline: rgb(216 216 212 / 18%);
+  font-family: "Space Grotesk Variable", sans-serif;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
-  background: #0d0d0c;
-  color: #f4f0e8;
+  background: var(--ink);
+  color: var(--bone);
 }
 
 * {
@@ -16,7 +20,7 @@ body {
   width: 100vw;
   height: 100vh;
   overflow: hidden;
-  background: #0d0d0c;
+  background: var(--ink);
 }
 
 button,
@@ -39,12 +43,12 @@ video {
   height: 100%;
   object-fit: cover;
   transform: scaleX(-1);
-  filter: contrast(1.06) saturate(0.92) brightness(0.88);
+  filter: grayscale(1) contrast(1.06) brightness(0.72);
   transition: filter 500ms ease, opacity 500ms ease;
 }
 
 #stage.is-finished video {
-  filter: contrast(1.12) saturate(0.35) brightness(0.38);
+  filter: grayscale(1) contrast(1.12) brightness(0.38);
 }
 
 .stage-vignette {
@@ -57,7 +61,7 @@ video {
     linear-gradient(180deg, rgb(10 10 9 / 55%) 0%, transparent 18%, transparent 74%, rgb(10 10 9 / 86%) 100%);
 }
 
-/* Keepsake stamped items */
+/* Saved poem layer */
 #keepsake-layer {
   position: absolute;
   inset: 0;
@@ -94,7 +98,7 @@ video {
 }
 
 .keepsake-item.is-grabbed {
-  filter: drop-shadow(0 0 22px rgb(168 211 170 / 75%));
+  filter: drop-shadow(0 0 22px rgb(216 216 212 / 28%));
 }
 
 .keepsake-item.is-colliding {
@@ -102,7 +106,7 @@ video {
 }
 
 .keepsake-item .participant-label {
-  color: #a8d3aa;
+  color: var(--bone);
 }
 
 @keyframes stampPop {
@@ -130,7 +134,7 @@ video {
 }
 
 .face-text.is-grabbed {
-  filter: drop-shadow(0 0 22px rgb(242 198 109 / 65%));
+  filter: drop-shadow(0 0 22px rgb(216 216 212 / 28%));
 }
 
 .face-text.is-colliding {
@@ -142,8 +146,8 @@ video {
 }
 
 @keyframes collidePulse {
-  0% { filter: drop-shadow(0 0 0px #ff78a8); }
-  45% { filter: drop-shadow(0 0 34px #ff78a8) brightness(1.35); }
+  0% { filter: drop-shadow(0 0 0px transparent); }
+  45% { filter: drop-shadow(0 0 24px rgb(216 216 212 / 35%)); }
   100% { filter: drop-shadow(0 0 0px transparent); }
 }
 
@@ -167,7 +171,7 @@ video {
   border-radius: 999px;
   background: rgb(16 16 15 / 68%);
   border: 1px solid rgb(255 255 255 / 16%);
-  color: #f4f0e8;
+  color: var(--bone);
   font-size: 0.74rem;
   font-weight: 600;
   letter-spacing: 0.14em;
@@ -205,13 +209,6 @@ video {
   text-shadow: 0 3px 22px rgb(0 0 0 / 75%);
 }
 
-.poem-row {
-  position: absolute;
-  left: 0;
-  width: 100%;
-  height: 0;
-}
-
 .typed-word {
   position: absolute;
   top: 0;
@@ -224,13 +221,29 @@ video {
   animation: wordPop 260ms cubic-bezier(0.18, 1.35, 0.4, 1);
   transform:
     translate(calc(-50% + var(--drag-x, 0px)), calc(-50% + var(--drag-y, 0px)))
-    scale(var(--type-scale-x, 1), var(--type-scale-y, 1));
+    rotate(var(--word-rotation, 0deg))
+    skewX(var(--local-slant, 0deg))
+    scale(calc(var(--type-scale-x, 1) * var(--local-scale-x, 1)), calc(var(--type-scale-y, 1) * var(--local-scale-y, 1)));
+  transition:
+    font-variation-settings 1.8s ease,
+    font-weight 1.8s ease,
+    font-stretch 1.8s ease,
+    font-style 1.8s ease,
+    letter-spacing 1.8s ease,
+    transform 1.8s ease,
+    font-size 1.8s ease,
+    opacity 1.2s ease;
+  opacity: 1;
+}
+
+.typed-word.is-family-shifting {
+  opacity: 0.6;
 }
 
 .typed-word.is-grabbed {
   z-index: 1;
   cursor: grabbing;
-  text-shadow: 0 0 26px rgb(242 198 109 / 95%), 0 3px 22px rgb(0 0 0 / 75%);
+  text-shadow: 0 0 22px rgb(216 216 212 / 45%), 0 3px 22px rgb(0 0 0 / 75%);
 }
 
 .keepsake-item .sentence-words {
@@ -241,15 +254,6 @@ video {
   height: auto;
   flex-direction: column;
   gap: 6px;
-}
-
-.keepsake-item .poem-row {
-  position: relative;
-  top: auto !important;
-  display: grid;
-  width: 100%;
-  height: auto;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
 }
 
 .keepsake-item .typed-word {
@@ -305,7 +309,7 @@ video {
 
 .progress-ring-fill {
   fill: none;
-  stroke: #f2c66d;
+  stroke: var(--bone);
   stroke-width: 5;
   stroke-linecap: round;
   stroke-dasharray: 163.36;
@@ -314,10 +318,7 @@ video {
 }
 
 .hand-badge {
-  position: relative;
-  z-index: 1;
-  font-size: 1.5rem;
-  filter: drop-shadow(0 2px 6px rgb(0 0 0 / 85%));
+  display: none;
 }
 
 /* Finale Overlay */
@@ -338,7 +339,7 @@ video {
   padding: 20px 28px;
   border-radius: 18px;
   background: rgb(16 16 15 / 92%);
-  border: 1px solid #f2c66d;
+  border: 1px solid var(--hairline);
   backdrop-filter: blur(16px);
   text-align: center;
   box-shadow: 0 16px 44px rgb(0 0 0 / 75%);
@@ -349,7 +350,7 @@ video {
 
 .finale-eyebrow {
   margin: 0;
-  color: #f2c66d;
+  color: var(--muted);
   font-size: 0.72rem;
   font-weight: 700;
   letter-spacing: 0.16em;
@@ -357,14 +358,14 @@ video {
 
 .finale-card h2 {
   margin: 0;
-  font-family: "DM Serif Display", serif;
+  font-family: "Fraunces Variable", serif;
   font-size: 1.8rem;
   font-weight: 400;
 }
 
 .finale-sub {
   margin: 0 0 6px;
-  color: #aaa69b;
+  color: var(--muted);
   font-size: 0.88rem;
 }
 
@@ -400,8 +401,8 @@ video {
   width: 9px;
   height: 9px;
   border-radius: 50%;
-  background: #f2c66d;
-  box-shadow: 0 0 10px #f2c66d;
+  background: var(--bone);
+  opacity: 0.65;
 }
 
 .brand-pill h1 {
@@ -411,28 +412,21 @@ video {
   letter-spacing: -0.03em;
 }
 
-.brand-pill h1 span {
-  color: #f2c66d;
-  font-family: "DM Serif Display", serif;
-  font-style: italic;
-  font-weight: 400;
-}
-
 .ludic-toast {
-  color: #f4f0e8;
+  color: var(--bone);
   font-size: 0.96rem;
   font-weight: 500;
 }
 
 .icon-pill {
-  color: #f4f0e8;
+  color: var(--bone);
   font-size: 0.9rem;
   cursor: pointer;
   transition: border-color 150ms ease, background 150ms ease;
 }
 
 .icon-pill:hover {
-  border-color: #f2c66d;
+  border-color: rgb(216 216 212 / 48%);
   background: rgb(28 28 25 / 92%);
 }
 
@@ -468,7 +462,7 @@ video {
 }
 
 .model-control > span {
-  color: #aaa69b;
+  color: var(--muted);
   font-size: 0.65rem;
   font-weight: 600;
   letter-spacing: 0.14em;
@@ -481,25 +475,25 @@ video {
   border-radius: 6px;
   outline: none;
   background: #141412;
-  color: #f4f0e8;
+  color: var(--bone);
   font-size: 0.86rem;
 }
 
 .model-control input:focus {
-  border-color: #f2c66d;
+  border-color: rgb(216 216 212 / 55%);
 }
 
 #llm-status {
   font-size: 0.78rem;
-  color: #aaa69b;
+  color: var(--muted);
 }
 
 #llm-status.is-ready {
-  color: #a8d3aa;
+  color: var(--bone);
 }
 
 #llm-status.is-error {
-  color: #f2c66d;
+  color: #b5b5af;
 }
 
 .action-buttons {
@@ -516,7 +510,7 @@ video {
   border: 1px solid #49473f;
   border-radius: 8px;
   background: transparent;
-  color: #f4f0e8;
+  color: var(--bone);
   cursor: pointer;
   font-size: 0.86rem;
   transition: opacity 140ms ease, border-color 140ms ease, background 140ms ease;
@@ -524,7 +518,7 @@ video {
 
 .action-buttons button:hover:not(:disabled),
 .secondary-button:hover:not(:disabled) {
-  border-color: #f2c66d;
+  border-color: rgb(216 216 212 / 55%);
 }
 
 .action-buttons button:disabled {
@@ -533,17 +527,17 @@ video {
 }
 
 .primary-button {
-  border-color: #f2c66d;
-  background: #f2c66d;
-  color: #191712;
+  border-color: var(--bone);
+  background: var(--bone);
+  color: var(--ink);
   font-weight: 600;
 }
 
 .primary-button:hover:not(:disabled) {
-  background: #ffdb8e;
+  background: #eeeeea;
 }
 
-/* Bottom HUD — Enlarged Gesture Indications */
+/* Quiet live status and typographic reasoning */
 .hud-bottom {
   position: absolute;
   z-index: 5;
@@ -562,40 +556,104 @@ video {
   display: none;
 }
 
-.gesture-pills {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 9px;
-}
-
-.g-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  padding: 11px 16px;
-  border-radius: 14px;
-  background: rgb(16 16 15 / 84%);
-  border: 1px solid rgb(255 255 255 / 18%);
-  color: #f4f0e8;
-  font-size: clamp(0.92rem, 1.25vw, 1.08rem);
-  font-weight: 500;
-  letter-spacing: 0.01em;
-  backdrop-filter: blur(12px);
-  box-shadow: 0 6px 20px rgb(0 0 0 / 45%);
-}
-
-.g-pill strong {
-  color: #f2c66d;
-  font-size: clamp(1rem, 1.35vw, 1.16rem);
-  font-weight: 700;
-}
-
 #vibe-readout {
   padding: 11px 16px;
   border-radius: 14px;
   background: rgb(16 16 15 / 84%);
   border: 1px solid rgb(255 255 255 / 16%);
-  color: #d6d1c4;
+  color: var(--muted);
   font-size: clamp(0.86rem, 1.1vw, 0.98rem);
   backdrop-filter: blur(12px);
+}
+
+.type-reasoning {
+  max-width: min(52vw, 560px);
+  margin: 0;
+  color: var(--bone);
+  font-family: "Fraunces Variable", serif;
+  font-size: clamp(0.9rem, 1.2vw, 1.05rem);
+  font-style: italic;
+  line-height: 1.45;
+  text-align: right;
+  opacity: 0.84;
+  transition: opacity 500ms ease;
+}
+
+.qr-panel {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  margin: 6px 0 10px;
+}
+
+#poem-qr {
+  width: 176px;
+  height: 176px;
+  padding: 8px;
+  border: 1px solid var(--hairline);
+  background: #fff;
+  image-rendering: pixelated;
+}
+
+.qr-status,
+.privacy-note {
+  max-width: 320px;
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.75rem;
+  line-height: 1.45;
+}
+
+.privacy-note {
+  max-width: 360px;
+}
+
+@media (max-width: 700px) {
+  .hud-top {
+    top: 12px;
+    left: 12px;
+    right: 12px;
+    gap: 8px;
+  }
+
+  .brand-pill,
+  .ludic-toast,
+  .icon-pill {
+    padding: 8px 11px;
+  }
+
+  .brand-pill h1 {
+    font-size: 0.9rem;
+  }
+
+  .ludic-toast {
+    max-width: 42vw;
+    font-size: 0.75rem;
+  }
+
+  .hud-bottom {
+    bottom: 12px;
+    left: 12px;
+    right: 12px;
+    align-items: flex-end;
+  }
+
+  #vibe-readout {
+    padding: 8px 10px;
+    font-size: 0.72rem;
+  }
+
+  .type-reasoning {
+    max-width: 56vw;
+    font-size: 0.82rem;
+  }
+
+  .finale-overlay {
+    bottom: 12px;
+    width: calc(100vw - 24px);
+  }
+
+  .finale-card {
+    padding: 16px;
+  }
 }

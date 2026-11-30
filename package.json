@@ -12,6 +12,13 @@
     "vite": "^8.3.0"
   },
   "dependencies": {
-    "@mediapipe/tasks-vision": "^1.0.1"
+    "@fontsource-variable/bodoni-moda": "^5.3.0",
+    "@fontsource-variable/fraunces": "^5.3.0",
+    "@fontsource-variable/recursive": "^5.3.0",
+    "@fontsource-variable/roboto-flex": "^5.3.0",
+    "@fontsource-variable/space-grotesk": "^5.3.0",
+    "@fontsource/im-fell-english": "^5.3.0",
+    "@mediapipe/tasks-vision": "^1.0.1",
+    "qrcode": "^1.5.4"
   }
 }

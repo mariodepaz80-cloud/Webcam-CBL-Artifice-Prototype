@@ -3,40 +3,35 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#0d0d0c" />
-    <title>.typomo — A Living Poem</title>
+    <meta name="theme-color" content="#10100f" />
+    <meta name="description" content="A local, responsive typographic poem shaped by presence and gesture." />
+    <title>STILLFORM — A Living Poem</title>
     <link rel="stylesheet" href="/src/style.css" />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=Bodoni+Moda:ital,opsz,wght@0,6..96,400..900;1,6..96,400..900&family=Bungee&family=Climate+Crisis&family=DM+Serif+Display:ital@0;1&family=Fira+Sans:ital,wght@0,200..900;1,200..900&family=Fraunces:ital,opsz,wght@0,9..144,200..900;1,9..144,200..900&family=Henny+Penny&family=IBM+Plex+Mono:ital,wght@0,300..700;1,300..700&family=IM+Fell+English:ital@0;1&family=JetBrains+Mono:ital,wght@0,200..800;1,200..800&family=Kablammo&family=Mountains+of+Christmas:wght@400;700&family=Roboto+Slab:wght@400..900&family=Rubik+Glitch&family=Space+Grotesk:wght@400;500;600;700&family=UnifrakturCook:wght@700&display=swap"
-      rel="stylesheet"
-    />
   </head>
   <body>
     <main id="stage" aria-label="Interactive living poem">
       <video id="webcam" autoplay playsinline muted></video>
       <div class="stage-vignette" aria-hidden="true"></div>
 
-      <!-- Keepsake layer for Thumb_Up stamped typography -->
+      <!-- Saved poems remain part of the final composition. -->
       <div id="keepsake-layer" aria-label="Saved keepsake typography"></div>
 
-      <!-- 21-point Hand Skeleton Overlay -->
+      <!-- Monochrome hand-tracking overlay. -->
       <canvas id="hand-skeleton-canvas" aria-hidden="true"></canvas>
 
       <!-- Each revealed word remains an individually movable object. -->
       <div id="participant-one" class="face-text" aria-live="polite" aria-label="Person one's poem" hidden>
-        <span class="participant-label">P1 · NEUTRAL</span>
+        <span class="participant-label">P1 · STILLFORM</span>
         <div class="sentence-words"></div>
       </div>
 
-      <!-- Diegetic Hand Cursors with Hold Progress Rings -->
+      <!-- Minimal hand cursors with hold progress rings. -->
       <div id="hand-cursor-0" class="hand-cursor" hidden>
         <svg class="progress-ring" viewBox="0 0 64 64">
           <circle class="progress-ring-bg" cx="32" cy="32" r="26" />
           <circle class="progress-ring-fill" cx="32" cy="32" r="26" />
         </svg>
-        <span class="hand-badge">✋</span>
+        <span class="hand-badge" aria-hidden="true"></span>
       </div>
 
       <div id="hand-cursor-1" class="hand-cursor" hidden>
@@ -44,52 +39,57 @@
           <circle class="progress-ring-bg" cx="32" cy="32" r="26" />
           <circle class="progress-ring-fill" cx="32" cy="32" r="26" />
         </svg>
-        <span class="hand-badge">✋</span>
+        <span class="hand-badge" aria-hidden="true"></span>
       </div>
 
       <!-- Exhibition finale -->
       <section id="finale-overlay" class="finale-overlay" hidden>
         <div class="finale-card">
-          <p class="finale-eyebrow">SESSION COMPLETE · YOUR LIVING POEM</p>
-          <h2>A moment, made visible</h2>
-          <p class="finale-sub">Your expressions and gestures shaped this poem.</p>
-          <button id="restart-button" class="primary-button" type="button">Start New Session ↺</button>
+          <p class="finale-eyebrow">STILLFORM · SESSION COMPLETE</p>
+          <h2>A moment, made visible.</h2>
+          <p class="finale-sub">A poem shaped in presence.</p>
+          <div class="qr-panel">
+            <canvas id="poem-qr" width="220" height="220" role="img" aria-label="QR code containing poem text only" hidden></canvas>
+            <p id="qr-status" class="qr-status" role="status">Preparing your poem…</p>
+            <p class="privacy-note">Only poem text is in this QR. Camera and biometric data stay on-device and are not stored or shared.</p>
+          </div>
+          <button id="restart-button" class="primary-button" type="button">Begin again</button>
         </div>
       </section>
 
-      <!-- Minimal Floating Brand + Toast Banner -->
+      <!-- Minimal studio identity and status. -->
       <header class="hud-top">
         <div class="brand-pill">
-          <span class="live-dot"></span>
-          <h1>.typomo <span>play</span></h1>
+          <span class="live-dot" aria-hidden="true"></span>
+          <h1>STILLFORM</h1>
         </div>
-        <div id="ludic-toast" class="ludic-toast" role="status">Step into view · a poem will begin to unfold</div>
+        <div id="ludic-toast" class="ludic-toast" role="status">A poem waits to take form.</div>
         <button id="drawer-toggle" class="icon-pill" type="button" aria-expanded="false" aria-controls="studio-drawer">
-          ⚙ Studio
+          Studio
         </button>
       </header>
 
-      <!-- Collapsible Researcher / Setup Drawer -->
+      <!-- Local model and session controls. -->
       <aside id="studio-drawer" class="studio-drawer" hidden>
         <div class="drawer-row">
           <label class="model-control" for="model-name">
-            <span>LOCAL OLLAMA MODEL</span>
+            <span>LOCAL MODEL</span>
             <input id="model-name" type="text" value="llava:latest" autocomplete="off" spellcheck="false" />
           </label>
           <span id="llm-status" role="status">Checking local Ollama model…</span>
         </div>
 
         <div class="action-buttons">
-          <button id="write-button" class="primary-button" type="button" disabled>Begin poem ↗</button>
+          <button id="write-button" class="primary-button" type="button" disabled>Begin poem</button>
           <button id="pause-button" class="secondary-button" type="button" disabled>Pause</button>
           <button id="clear-button" class="secondary-button" type="button">Clear all</button>
         </div>
       </aside>
 
-      <!-- Gesture prompt and live expression readout -->
+      <!-- Quiet live status and evolving typographic note. -->
       <footer class="hud-bottom">
-        <div class="g-pill"><strong>🤏</strong> Pinch any word to move it</div>
         <div id="vibe-readout">Loading face and hand tracking…</div>
+        <p id="type-reasoning" class="type-reasoning" role="status" aria-live="polite"></p>
       </footer>
     </main>
 
