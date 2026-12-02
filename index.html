@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#10100f" />
+    <meta name="theme-color" content="#171226" />
     <meta name="description" content="A local, responsive typographic poem shaped by presence and gesture." />
     <title>STILLFORM — A Living Poem</title>
     <link rel="stylesheet" href="/src/style.css" />
@@ -16,7 +16,7 @@
       <!-- Saved poems remain part of the final composition. -->
       <div id="keepsake-layer" aria-label="Saved keepsake typography"></div>
 
-      <!-- Monochrome hand-tracking overlay. -->
+      <!-- Expressive hand-tracking overlay. -->
       <canvas id="hand-skeleton-canvas" aria-hidden="true"></canvas>
 
       <!-- Each revealed word remains an individually movable object. -->
@@ -86,10 +86,12 @@
         </div>
       </aside>
 
-      <!-- Quiet live status and evolving typographic note. -->
+      <!-- Live status and evolving typographic note. -->
       <footer class="hud-bottom">
         <div id="vibe-readout">Loading face and hand tracking…</div>
-        <p id="type-reasoning" class="type-reasoning" role="status" aria-live="polite"></p>
+        <div class="type-intelligence">
+          <p id="type-reasoning" class="type-reasoning" role="status" aria-live="polite"></p>
+        </div>
       </footer>
     </main>
 

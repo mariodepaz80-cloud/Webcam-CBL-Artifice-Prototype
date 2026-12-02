@@ -1,9 +1,12 @@
 :root {
   color-scheme: dark;
-  --ink: #10100f;
-  --bone: #d8d8d4;
-  --muted: #9e9e98;
-  --hairline: rgb(216 216 212 / 18%);
+  --ink: #171226;
+  --bone: #f1e7df;
+  --muted: #b6aabd;
+  --hairline: rgb(224 197 255 / 20%);
+  --accent-hue: 278;
+  --accent: hsl(var(--accent-hue) 88% 70%);
+  --warm-accent: #ff8e78;
   font-family: "Space Grotesk Variable", sans-serif;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
@@ -43,12 +46,12 @@ video {
   height: 100%;
   object-fit: cover;
   transform: scaleX(-1);
-  filter: grayscale(1) contrast(1.06) brightness(0.72);
+  filter: saturate(0.76) contrast(1.08) brightness(0.62) hue-rotate(-8deg);
   transition: filter 500ms ease, opacity 500ms ease;
 }
 
 #stage.is-finished video {
-  filter: grayscale(1) contrast(1.12) brightness(0.38);
+  filter: saturate(0.85) contrast(1.12) brightness(0.36) hue-rotate(-8deg);
 }
 
 .stage-vignette {
@@ -57,8 +60,9 @@ video {
   z-index: 1;
   pointer-events: none;
   background:
-    radial-gradient(circle at center, transparent 48%, rgb(10 10 9 / 68%) 100%),
-    linear-gradient(180deg, rgb(10 10 9 / 55%) 0%, transparent 18%, transparent 74%, rgb(10 10 9 / 86%) 100%);
+    radial-gradient(ellipse at 50% 42%, transparent 34%, rgb(18 11 31 / 36%) 74%, rgb(12 9 23 / 82%) 100%),
+    radial-gradient(circle at 18% 82%, rgb(38 18 73 / 27%), transparent 48%),
+    linear-gradient(180deg, rgb(16 10 31 / 56%) 0%, transparent 22%, transparent 72%, rgb(13 9 25 / 88%) 100%);
 }
 
 /* Saved poem layer */
@@ -98,7 +102,7 @@ video {
 }
 
 .keepsake-item.is-grabbed {
-  filter: drop-shadow(0 0 22px rgb(216 216 212 / 28%));
+  filter: drop-shadow(0 0 24px rgb(255 255 255 / 48%));
 }
 
 .keepsake-item.is-colliding {
@@ -127,6 +131,7 @@ video {
   height: 100%;
   pointer-events: none;
   user-select: none;
+  transform: translate(var(--block-x, 0px), var(--block-y, 0px));
 }
 
 .face-text[hidden] {
@@ -134,7 +139,7 @@ video {
 }
 
 .face-text.is-grabbed {
-  filter: drop-shadow(0 0 22px rgb(216 216 212 / 28%));
+  filter: drop-shadow(0 0 22px rgb(255 255 255 / 34%));
 }
 
 .face-text.is-colliding {
@@ -146,9 +151,15 @@ video {
 }
 
 @keyframes collidePulse {
-  0% { filter: drop-shadow(0 0 0px transparent); }
-  45% { filter: drop-shadow(0 0 24px rgb(216 216 212 / 35%)); }
-  100% { filter: drop-shadow(0 0 0px transparent); }
+  0% { filter: drop-shadow(0 0 0 transparent); }
+  45% { filter: drop-shadow(0 0 32px rgb(255 255 255 / 78%)); }
+  100% { filter: drop-shadow(0 0 0 transparent); }
+}
+
+@keyframes mergePulse {
+  0% { filter: brightness(1) drop-shadow(0 0 0 transparent); }
+  40% { filter: brightness(1.7) drop-shadow(0 0 24px rgb(255 255 255 / 92%)); }
+  100% { filter: brightness(1.12) drop-shadow(0 0 8px rgb(255 255 255 / 36%)); }
 }
 
 @keyframes tumbleDiscard {
@@ -169,8 +180,8 @@ video {
   margin: 0;
   padding: 3px 11px;
   border-radius: 999px;
-  background: rgb(16 16 15 / 68%);
-  border: 1px solid rgb(255 255 255 / 16%);
+  background: rgb(23 18 38 / 74%);
+  border: 1px solid hsl(var(--accent-hue) 84% 76% / 38%);
   color: var(--bone);
   font-size: 0.74rem;
   font-weight: 600;
@@ -196,7 +207,7 @@ video {
 
 .specimen-word {
   paint-order: stroke fill;
-  stroke: rgb(13 13 12 / 55%);
+  stroke: rgb(23 18 38 / 68%);
   stroke-width: 3px;
 }
 
@@ -205,8 +216,8 @@ video {
   inset: 0;
   width: 100%;
   height: 100%;
-  color: #d8d8d4;
-  text-shadow: 0 3px 22px rgb(0 0 0 / 75%);
+  color: var(--bone);
+  text-shadow: 0 3px 28px rgb(12 7 24 / 88%);
 }
 
 .typed-word {
@@ -222,17 +233,19 @@ video {
   transform:
     translate(calc(-50% + var(--drag-x, 0px)), calc(-50% + var(--drag-y, 0px)))
     rotate(var(--word-rotation, 0deg))
-    skewX(var(--local-slant, 0deg))
+    skewX(var(--word-skew, 0deg))
     scale(calc(var(--type-scale-x, 1) * var(--local-scale-x, 1)), calc(var(--type-scale-y, 1) * var(--local-scale-y, 1)));
   transition:
-    font-variation-settings 1.8s ease,
-    font-weight 1.8s ease,
-    font-stretch 1.8s ease,
-    font-style 1.8s ease,
-    letter-spacing 1.8s ease,
-    transform 1.8s ease,
-    font-size 1.8s ease,
-    opacity 1.2s ease;
+    color 420ms ease,
+    -webkit-text-stroke 420ms ease,
+    font-variation-settings 420ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    font-weight 420ms ease,
+    font-stretch 420ms ease,
+    font-style 420ms ease,
+    letter-spacing 420ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    transform 420ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    font-size 420ms ease,
+    opacity 420ms ease;
   opacity: 1;
 }
 
@@ -243,7 +256,12 @@ video {
 .typed-word.is-grabbed {
   z-index: 1;
   cursor: grabbing;
-  text-shadow: 0 0 22px rgb(216 216 212 / 45%), 0 3px 22px rgb(0 0 0 / 75%);
+  text-shadow: 0 0 28px rgb(255 255 255 / 80%), 0 3px 22px rgb(0 0 0 / 75%);
+}
+
+.typed-word.is-merged {
+  z-index: 2;
+  animation: mergePulse 760ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 .keepsake-item .sentence-words {
@@ -263,7 +281,10 @@ video {
   display: inline-block;
   max-width: 100%;
   white-space: normal;
-  transform: none;
+  transform:
+    rotate(var(--word-rotation, 0deg))
+    skewX(var(--word-skew, 0deg))
+    scale(var(--type-scale-x, 1), var(--type-scale-y, 1));
 }
 
 @keyframes wordPop {
@@ -302,19 +323,31 @@ video {
 }
 
 .progress-ring-bg {
-  fill: rgb(16 16 15 / 55%);
-  stroke: rgb(255 255 255 / 26%);
+  fill: rgb(23 18 38 / 64%);
+  stroke: hsl(var(--cursor-hue, 278) 86% 76% / 34%);
   stroke-width: 4;
 }
 
 .progress-ring-fill {
   fill: none;
-  stroke: var(--bone);
+  stroke: hsl(var(--cursor-hue, 278) 96% 74%);
   stroke-width: 5;
   stroke-linecap: round;
   stroke-dasharray: 163.36;
   stroke-dashoffset: 163.36;
   transition: stroke 150ms ease;
+  filter: drop-shadow(0 0 5px hsl(var(--cursor-hue, 278) 100% 70% / 88%));
+}
+
+.hand-cursor::before {
+  position: absolute;
+  width: 18px;
+  height: 18px;
+  border: 2px solid hsl(var(--cursor-hue, 278) 100% 82%);
+  border-radius: 50%;
+  background: hsl(var(--cursor-hue, 278) 100% 70% / 26%);
+  box-shadow: 0 0 18px hsl(var(--cursor-hue, 278) 100% 68% / 90%);
+  content: "";
 }
 
 .hand-badge {
@@ -338,11 +371,11 @@ video {
 .finale-card {
   padding: 20px 28px;
   border-radius: 18px;
-  background: rgb(16 16 15 / 92%);
+  background: linear-gradient(145deg, rgb(37 26 58 / 96%), rgb(19 15 34 / 96%));
   border: 1px solid var(--hairline);
   backdrop-filter: blur(16px);
   text-align: center;
-  box-shadow: 0 16px 44px rgb(0 0 0 / 75%);
+  box-shadow: 0 16px 54px rgb(7 5 17 / 78%), 0 0 40px hsl(var(--accent-hue) 88% 68% / 18%);
   display: grid;
   gap: 8px;
   justify-items: center;
@@ -392,8 +425,8 @@ video {
   gap: 10px;
   padding: 10px 18px;
   border-radius: 999px;
-  background: rgb(16 16 15 / 78%);
-  border: 1px solid rgb(255 255 255 / 16%);
+  background: rgb(24 18 40 / 78%);
+  border: 1px solid hsl(var(--accent-hue) 72% 78% / 32%);
   backdrop-filter: blur(12px);
 }
 
@@ -401,8 +434,8 @@ video {
   width: 9px;
   height: 9px;
   border-radius: 50%;
-  background: var(--bone);
-  opacity: 0.65;
+  background: var(--accent);
+  box-shadow: 0 0 14px hsl(var(--accent-hue) 100% 68% / 88%);
 }
 
 .brand-pill h1 {
@@ -426,8 +459,8 @@ video {
 }
 
 .icon-pill:hover {
-  border-color: rgb(216 216 212 / 48%);
-  background: rgb(28 28 25 / 92%);
+  border-color: hsl(var(--accent-hue) 92% 78% / 75%);
+  background: rgb(47 31 69 / 94%);
 }
 
 /* Collapsible Studio Drawer */
@@ -439,8 +472,8 @@ video {
   width: min(380px, calc(100vw - 48px));
   padding: 18px;
   border-radius: 14px;
-  background: rgb(18 18 16 / 94%);
-  border: 1px solid rgb(255 255 255 / 18%);
+  background: rgb(24 18 40 / 96%);
+  border: 1px solid hsl(var(--accent-hue) 72% 78% / 34%);
   backdrop-filter: blur(16px);
   display: grid;
   gap: 14px;
@@ -471,16 +504,16 @@ video {
 .model-control input {
   width: 100%;
   padding: 9px 11px;
-  border: 1px solid #49473f;
+  border: 1px solid rgb(190 154 220 / 36%);
   border-radius: 6px;
   outline: none;
-  background: #141412;
+  background: #1b1529;
   color: var(--bone);
   font-size: 0.86rem;
 }
 
 .model-control input:focus {
-  border-color: rgb(216 216 212 / 55%);
+  border-color: var(--accent);
 }
 
 #llm-status {
@@ -489,11 +522,11 @@ video {
 }
 
 #llm-status.is-ready {
-  color: var(--bone);
+  color: #a7f0cc;
 }
 
 #llm-status.is-error {
-  color: #b5b5af;
+  color: #ff9a9d;
 }
 
 .action-buttons {
@@ -507,7 +540,7 @@ video {
 .primary-button {
   min-height: 40px;
   padding: 0 16px;
-  border: 1px solid #49473f;
+  border: 1px solid rgb(190 154 220 / 38%);
   border-radius: 8px;
   background: transparent;
   color: var(--bone);
@@ -518,7 +551,7 @@ video {
 
 .action-buttons button:hover:not(:disabled),
 .secondary-button:hover:not(:disabled) {
-  border-color: rgb(216 216 212 / 55%);
+  border-color: var(--accent);
 }
 
 .action-buttons button:disabled {
@@ -527,14 +560,14 @@ video {
 }
 
 .primary-button {
-  border-color: var(--bone);
-  background: var(--bone);
-  color: var(--ink);
+  border-color: transparent;
+  background: linear-gradient(110deg, #f8a28b, #bba1ff 72%, #84d9e8);
+  color: #1c1430;
   font-weight: 600;
 }
 
 .primary-button:hover:not(:disabled) {
-  background: #eeeeea;
+  filter: brightness(1.12);
 }
 
 /* Quiet live status and typographic reasoning */
@@ -546,7 +579,7 @@ video {
   right: 24px;
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
+  align-items: flex-end;
   justify-content: space-between;
   gap: 12px;
   pointer-events: none;
@@ -559,24 +592,31 @@ video {
 #vibe-readout {
   padding: 11px 16px;
   border-radius: 14px;
-  background: rgb(16 16 15 / 84%);
-  border: 1px solid rgb(255 255 255 / 16%);
+  background: rgb(23 18 38 / 84%);
+  border: 1px solid hsl(var(--accent-hue) 72% 78% / 25%);
   color: var(--muted);
   font-size: clamp(0.86rem, 1.1vw, 0.98rem);
   backdrop-filter: blur(12px);
 }
 
 .type-reasoning {
-  max-width: min(52vw, 560px);
+  max-width: min(34vw, 390px);
   margin: 0;
-  color: var(--bone);
+  color: hsl(var(--accent-hue) 88% 86%);
   font-family: "Fraunces Variable", serif;
   font-size: clamp(0.9rem, 1.2vw, 1.05rem);
   font-style: italic;
   line-height: 1.45;
-  text-align: right;
+  text-align: left;
   opacity: 0.84;
   transition: opacity 500ms ease;
+}
+
+.type-intelligence {
+  display: grid;
+  justify-items: end;
+  gap: 8px;
+  max-width: min(48vw, 540px);
 }
 
 .qr-panel {
@@ -636,6 +676,7 @@ video {
     left: 12px;
     right: 12px;
     align-items: flex-end;
+    gap: 8px;
   }
 
   #vibe-readout {
@@ -643,9 +684,15 @@ video {
     font-size: 0.72rem;
   }
 
+  .type-intelligence {
+    max-width: 58vw;
+    width: 58vw;
+  }
+
   .type-reasoning {
-    max-width: 56vw;
-    font-size: 0.82rem;
+    max-width: 58vw;
+    font-size: 0.75rem;
+    text-align: right;
   }
 
   .finale-overlay {

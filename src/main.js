@@ -47,6 +47,42 @@ const TYPE_FAMILY_POOL = [
   "IM Fell English",
   "Space Grotesk"
 ];
+const TYPE_STATE_RANGES = {
+  weight: [100, 1000],
+  width: [25, 151],
+  slant: [-15, 0],
+  soft: [0, 100],
+  wonk: [0, 1],
+  casual: [0, 1],
+  mono: [0, 1],
+  grade: [-200, 150],
+  opsz: [8, 144],
+  tracking: [-0.08, 0.35],
+  fontSize: [18, 76],
+  scaleX: [0.55, 1.7],
+  scaleY: [0.7, 1.8],
+  skew: [-25, 25],
+  rotation: [-15, 15],
+  stroke: [0, 8]
+};
+const TYPE_DELTA_LIMITS = {
+  weight: 900,
+  width: 126,
+  slant: 15,
+  soft: 100,
+  wonk: 1,
+  casual: 1,
+  mono: 1,
+  grade: 350,
+  opsz: 136,
+  tracking: 0.43,
+  fontSize: 58,
+  scaleX: 1.15,
+  scaleY: 1.1,
+  skew: 50,
+  rotation: 30,
+  stroke: [0, 8]
+};
 
 // Hold durations (in ms)
 const SUMMON_HOLD_MS = 4000;
@@ -93,9 +129,17 @@ const typeRefinementSchema = {
         grade: { type: "number" },
         opsz: { type: "number" },
         tracking: { type: "number" },
-        scale: { type: "number" }
+        fontSize: { type: "number" },
+        scaleX: { type: "number" },
+        scaleY: { type: "number" },
+        skew: { type: "number" },
+        rotation: { type: "number" },
+        stroke: { type: "number" }
       },
-      required: ["weight", "width", "slant", "soft", "wonk", "casual", "mono", "grade", "opsz", "tracking", "scale"],
+      required: [
+        "weight", "width", "slant", "soft", "wonk", "casual", "mono", "grade", "opsz",
+        "tracking", "fontSize", "scaleX", "scaleY", "skew", "rotation", "stroke"
+      ],
       additionalProperties: false
     },
     family: { type: "string", enum: ["", ...TYPE_FAMILY_POOL] },
@@ -120,6 +164,7 @@ const participants = Array.from(document.querySelectorAll(".face-text")).map((el
     landmarks: null,
     trackCenter: null,
     pos: { x: index === 0 ? 0.34 : 0.66, y: 0.44 },
+    blockOffset: { x: 0, y: 0 },
     manuallyPlaced: false,
     isGrabbed: false,
     grabHandSlot: undefined,
@@ -140,7 +185,8 @@ const participants = Array.from(document.querySelectorAll(".face-text")).map((el
     lastHandStyleAt: 0,
     refinementController: undefined,
     smoothedHandOpenness: 0,
-    handWidthNudge: 0,
+    twoHandStretch: 0.5,
+    twoHandActive: false,
     refinementInFlight: false,
     poemStarted: false,
     nextRevisionAt: 0,
@@ -153,6 +199,9 @@ const participants = Array.from(document.querySelectorAll(".face-text")).map((el
 });
 
 const keepsakes = [];
+const wordOverlapSince = new Map();
+const mergedWordPairs = new Set();
+let nextWordId = 0;
 
 const handHoldState = [
   { gesture: null, startTime: 0, lastSeenTime: 0, triggered: false, isPinching: false, lastReleaseTime: 0 },
@@ -266,9 +315,8 @@ function drawHandSkeletons(hands) {
     if (!lms || lms.length < 21) return;
 
     const isPinch = handHoldState[idx]?.isPinching;
-    const strokeColor = isPinch
-      ? "rgba(216, 216, 212, 0.84)"
-      : "rgba(158, 158, 152, 0.72)";
+    const hue = participantAccentHue(hand.participant, idx);
+    const strokeColor = `hsl(${(hue + (isPinch ? 42 : 0)) % 360} 96% ${isPinch ? 78 : 68}% / ${isPinch ? 0.96 : 0.82})`;
 
     skeletonCtx.save();
     skeletonCtx.lineWidth = 2.5;
@@ -293,7 +341,7 @@ function drawHandSkeletons(hands) {
 
       skeletonCtx.beginPath();
       skeletonCtx.arc(x, y, isTip ? 5 : 3.2, 0, Math.PI * 2);
-      skeletonCtx.fillStyle = isTip ? "#d8d8d4" : strokeColor;
+      skeletonCtx.fillStyle = isTip ? `hsl(${(hue + 36) % 360} 100% 84%)` : strokeColor;
       skeletonCtx.fill();
     }
 
@@ -368,16 +416,37 @@ function detectEmotion(categories = [], previousScores = {}) {
   };
 }
 
-function morphCollidedElement(containerElement, otherTypeState, morphSeed = 0) {
-  const words = containerElement.querySelectorAll(".typed-word");
-  if (!words.length) return;
-  const family = otherTypeState?.family || TYPE_FAMILY_POOL[morphSeed % TYPE_FAMILY_POOL.length];
-  words.forEach((word, index) => {
-    word.style.fontFamily = typefaceStacks[family];
-    word.style.color = "#d8d8d4";
-    word.style.letterSpacing = `${Number.parseFloat(word.style.letterSpacing || "0") + 0.006}em`;
-    word.style.setProperty("--word-rotation", `${(index % 2 ? 1 : -1) * 1.2}deg`);
-  });
+function compositionBounds(collidable) {
+  if (collidable.type === "keepsake") return collidable.element.getBoundingClientRect();
+  const rects = collidable.ref.wordItems
+    .map((item) => item?.element?.getBoundingClientRect())
+    .filter((rect) => rect?.width && rect?.height);
+  if (!rects.length) return collidable.element.getBoundingClientRect();
+  return {
+    left: Math.min(...rects.map((rect) => rect.left)),
+    top: Math.min(...rects.map((rect) => rect.top)),
+    right: Math.max(...rects.map((rect) => rect.right)),
+    bottom: Math.max(...rects.map((rect) => rect.bottom)),
+    width: Math.max(...rects.map((rect) => rect.right)) - Math.min(...rects.map((rect) => rect.left)),
+    height: Math.max(...rects.map((rect) => rect.bottom)) - Math.min(...rects.map((rect) => rect.top))
+  };
+}
+
+function collidableTypeState(collidable) {
+  return collidable.ref.currentTypeState ??
+    collidable.ref.wordItems?.find((item) => item?.typeState)?.typeState;
+}
+
+function morphCollidedElement(collidable, otherTypeState, morphSeed = 0) {
+  const items = collidable.ref.wordItems ?? [];
+  if (!items.length || !otherTypeState) return;
+  for (const [index, item] of items.entries()) {
+    if (!item?.element || !item.typeState) continue;
+    item.typeState = blendTypeStates(item.typeState, otherTypeState, 0.22);
+    item.typeState.family = otherTypeState.family ||
+      TYPE_FAMILY_POOL[(morphSeed + index) % TYPE_FAMILY_POOL.length];
+    applyTypeStateToWord(item.element, item.typeState, collidable.type === "participant" ? collidable.ref : undefined);
+  }
 }
 
 function faceCenter(landmarks) {
@@ -442,16 +511,16 @@ function resolveAllCollisions() {
       const a = collidables[i];
       const b = collidables[j];
 
-      const rA = a.element.getBoundingClientRect();
-      const rB = b.element.getBoundingClientRect();
+      const rA = compositionBounds(a);
+      const rB = compositionBounds(b);
       if (!rA.width || !rB.width) continue;
 
       const overlapX = Math.min(rA.right, rB.right) - Math.max(rA.left, rB.left);
       const overlapY = Math.min(rA.bottom, rB.bottom) - Math.max(rA.top, rB.top);
 
       if (overlapX > 14 && overlapY > 14) {
-        const dx = a.pos.x - b.pos.x;
-        const dy = a.pos.y - b.pos.y;
+        const dx = (rA.left + rA.right - rB.left - rB.right) / (2 * window.innerWidth);
+        const dy = (rA.top + rA.bottom - rB.top - rB.bottom) / (2 * window.innerHeight);
         const dist = Math.hypot(dx, dy) || 0.01;
         const nx = dx / dist;
         const ny = dy / dist;
@@ -459,25 +528,31 @@ function resolveAllCollisions() {
         if (a.type === "participant") a.ref.manuallyPlaced = true;
         if (b.type === "participant") b.ref.manuallyPlaced = true;
 
-        a.pos.x = Math.max(0.12, Math.min(0.88, a.pos.x + nx * 0.045));
-        a.pos.y = Math.max(0.12, Math.min(0.88, a.pos.y + ny * 0.035));
-        b.pos.x = Math.max(0.12, Math.min(0.88, b.pos.x - nx * 0.045));
-        b.pos.y = Math.max(0.12, Math.min(0.88, b.pos.y - ny * 0.035));
-
-        if (a.type === "keepsake") updateKeepsakeTransform(a.ref);
-        if (b.type === "keepsake") updateKeepsakeTransform(b.ref);
-
         const now = performance.now();
         if (now - lastCollisionTime > 850) {
           lastCollisionTime = now;
+          for (const [collidable, direction] of [[a, 1], [b, -1]]) {
+            const shiftX = nx * direction * window.innerWidth * 0.018;
+            const shiftY = ny * direction * window.innerHeight * 0.014;
+            if (collidable.type === "participant") {
+              collidable.ref.blockOffset.x += shiftX;
+              collidable.ref.blockOffset.y += shiftY;
+              collidable.element.style.setProperty("--block-x", `${collidable.ref.blockOffset.x}px`);
+              collidable.element.style.setProperty("--block-y", `${collidable.ref.blockOffset.y}px`);
+            } else {
+              collidable.ref.pos.x = clamp(collidable.ref.pos.x + shiftX / window.innerWidth, 0.08, 0.92);
+              collidable.ref.pos.y = clamp(collidable.ref.pos.y + shiftY / window.innerHeight, 0.12, 0.88);
+              updateKeepsakeTransform(collidable.ref);
+            }
+          }
           a.element.classList.remove("is-colliding");
           b.element.classList.remove("is-colliding");
           void a.element.offsetWidth;
           a.element.classList.add("is-colliding");
           b.element.classList.add("is-colliding");
 
-          morphCollidedElement(a.contentElement, b.ref.currentTypeState, a.seed);
-          morphCollidedElement(b.contentElement, a.ref.currentTypeState, b.seed);
+          morphCollidedElement(a, collidableTypeState(b), a.seed);
+          morphCollidedElement(b, collidableTypeState(a), b.seed);
 
           showToast("Two compositions briefly meet.");
         }
@@ -509,6 +584,15 @@ function stampKeepsake(participant) {
   const keepsakeObj = {
     element: clone,
     contentElement: clone.querySelector(".font-artwork") || clone.querySelector(".sentence-words"),
+    wordItems: [...clone.querySelectorAll(".typed-word")].map((word, index) => {
+      const id = `word-${++nextWordId}`;
+      word.dataset.wordId = id;
+      return {
+        id,
+        element: word,
+        typeState: { ...(participant.wordItems[index]?.typeState ?? participant.currentTypeState) }
+      };
+    }),
     pos: keptPos,
     scale: 0.86,
     emotion: participant.emotion,
@@ -617,7 +701,12 @@ function resetParticipantSession(participant, hideElement = true) {
   participant.cueHistory = [];
   participant.previousCueCenter = undefined;
   participant.smoothedHandOpenness = 0;
-  participant.handWidthNudge = 0;
+  participant.twoHandStretch = 0.5;
+  participant.twoHandActive = false;
+  participant.blockOffset = { x: 0, y: 0 };
+  participant.element.style.setProperty("--block-x", "0px");
+  participant.element.style.setProperty("--block-y", "0px");
+  participant.element.style.setProperty("--accent-hue", "278");
   participant.poemWordCount = 0;
   participant.layoutPositions = [];
   participant.poemStarted = false;
@@ -768,7 +857,7 @@ function poemWordsFrom(rawText, emotion, wordCount = POEM_WORD_COUNT_MAX) {
 function makeNeutralTypeState() {
   return {
     family: "Roboto Flex",
-    weight: 450,
+    weight: 400,
     width: 100,
     slant: 0,
     soft: 0,
@@ -778,7 +867,12 @@ function makeNeutralTypeState() {
     grade: 0,
     opsz: 14,
     tracking: 0,
-    scale: 1
+    fontSize: 32,
+    scaleX: 1,
+    scaleY: 1,
+    skew: 0,
+    rotation: 0,
+    stroke: 0
   };
 }
 
@@ -797,14 +891,21 @@ function cueSummary(participant) {
   return summary;
 }
 
+function participantAccentHue(participant, slot = 0) {
+  const baseHue = slot === 0 ? 278 : 192;
+  const cues = participant ? cueSummary(participant) : undefined;
+  return ((baseHue + (cues?.valence ?? 0.5) * 28 + (cues?.curiosity ?? 0.4) * 46) % 360 + 360) % 360;
+}
+
 function recordCueSample(participant, categories, center, hands) {
   const openness = handOpenness(participant.hand?.landmarks) ?? 0;
   participant.smoothedHandOpenness += (openness - participant.smoothedHandOpenness) * 0.08;
   const distance = hands.length === 2
     ? Math.hypot(hands[0].center.x - hands[1].center.x, hands[0].center.y - hands[1].center.y)
     : 0;
-  const targetWidthNudge = hands.length === 2 ? clamp((distance - 0.38) * 0.035, -0.018, 0.018) : 0;
-  participant.handWidthNudge += (targetWidthNudge - participant.handWidthNudge) * 0.06;
+  const targetStretch = hands.length === 2 ? clamp((distance - 0.18) / 0.55, 0, 1) : 0.5;
+  participant.twoHandActive = hands.length === 2;
+  participant.twoHandStretch += (targetStretch - participant.twoHandStretch) * 0.18;
   const now = performance.now();
   if (participant.currentTypeState &&
       now - participant.lastHandStyleAt > 250 &&
@@ -859,12 +960,13 @@ function makePoemPrompt(emotion, wordCount, revision = false, fixedWords = []) {
 function makeTypeRefinementPrompt(participant) {
   const state = participant.currentTypeState;
   return [
-    "Evolve this poem's typography through incremental deltas; preserve and refine the accumulated state rather than replacing it.",
+    "Sculpt this poem's typography through bold incremental numeric deltas to its accumulated state. Make large, visible, sometimes extreme changes; do not damp or timidly clamp your decisions.",
     `Current type state: ${JSON.stringify(state)}.`,
     `Rolling average facial and hand cues (local, uncertain measures): ${JSON.stringify(cueSummary(participant))}.`,
-    `Refinement ${participant.refinementStep + 1} of ${participant.poemWordCount}; early changes may explore boldly, later changes must be delicate micro-adjustments.`,
+    `Refinement ${participant.refinementStep + 1} of ${participant.poemWordCount}; keep each word individual, but evolve the visual portrait quickly.`,
     "Use the history as an indirect visual signal. Avoid literal emotion-to-style rules and do not infer identity or personality.",
-    "Return signed numeric deltas, an optional family choice, and one short poetic sentence explaining the typographic choice.",
+    "Return signed numeric deltas for every required key, an optional family choice, and one short poetic sentence explaining the typographic choice.",
+    "Axis ranges: weight 100–1000, width 25–151, slant -15–0, soft 0–100, wonk/casual/mono 0–1, grade -200–150, optical size 8–144, tracking -0.08–0.35em, size 18–76px, scaleX 0.55–1.7, scaleY 0.7–1.8, skew -25–25deg, rotation -15–15deg, stroke 0–8px.",
     `Allowed families: ${TYPE_FAMILY_POOL.join(", ")}. Use an empty family string to keep the current family.`
   ].join(" ");
 }
@@ -897,7 +999,7 @@ function parseTypeRefinement(rawResponse) {
     const jsonEnd = rawResponse.lastIndexOf("}");
     if (jsonStart < 0 || jsonEnd <= jsonStart) throw new Error("Missing JSON object");
     const parsed = JSON.parse(rawResponse.slice(jsonStart, jsonEnd + 1));
-    const keys = ["weight", "width", "slant", "soft", "wonk", "casual", "mono", "grade", "opsz", "tracking", "scale"];
+    const keys = Object.keys(TYPE_DELTA_LIMITS);
     if (!parsed.deltas || !keys.every((key) => Number.isFinite(parsed.deltas[key]))) {
       throw new Error("Incomplete type delta");
     }
@@ -907,13 +1009,9 @@ function parseTypeRefinement(rawResponse) {
     if (typeof parsed.reasoning !== "string" || !parsed.reasoning.trim()) {
       throw new Error("Missing typographic reasoning");
     }
-    const limits = {
-      weight: 120, width: 20, slant: 4, soft: 20, wonk: 0.25,
-      casual: 0.3, mono: 0.3, grade: 30, opsz: 12, tracking: 0.025, scale: 0.12
-    };
     const deltas = Object.fromEntries(keys.map((key) => [
       key,
-      clamp(parsed.deltas[key], -limits[key], limits[key])
+      clamp(parsed.deltas[key], -TYPE_DELTA_LIMITS[key], TYPE_DELTA_LIMITS[key])
     ]));
     return {
       deltas,
@@ -927,26 +1025,31 @@ function parseTypeRefinement(rawResponse) {
 
 function fallbackTypeRefinement(participant) {
   const cues = cueSummary(participant);
-  const early = participant.refinementStep < 5;
-  const fallbackFamilies = { 2: "Fraunces", 5: "Recursive", 8: "Bodoni Moda" };
+  const step = participant.refinementStep;
+  const direction = step % 2 === 0 ? 1 : -1;
+  const exploratory = 0.72 + cues.curiosity * 0.28;
+  const fallbackFamilies = ["Fraunces", "Recursive", "Bodoni Moda", "Space Grotesk", "IM Fell English"];
   return {
     deltas: {
-      weight: (cues.tension - 0.35) * 32,
-      width: (cues.curiosity - 0.45) * 9,
-      slant: (0.5 - cues.stillness) * 2.2,
-      soft: (0.55 - cues.tension) * 8,
-      wonk: cues.curiosity * 0.06,
-      casual: (cues.valence - 0.5) * 0.12,
-      mono: cues.tension * 0.08,
-      grade: (cues.valence - 0.5) * 10,
-      opsz: (cues.handPresence - 0.3) * 4,
-      tracking: (cues.handOpenness - 0.5) * 0.026,
-      scale: (cues.stillness - 0.5) * 0.04
+      weight: direction * (260 + cues.tension * 300) * exploratory,
+      width: (cues.curiosity >= 0.5 ? 1 : -1) * (38 + cues.curiosity * 34),
+      slant: -(0.2 + cues.stillness * 0.45) * (step % 3 === 0 ? 1 : 0),
+      soft: (cues.valence >= 0.5 ? 1 : -1) * (32 + cues.curiosity * 38),
+      wonk: (direction * 0.58),
+      casual: (cues.valence >= 0.5 ? 1 : -1) * 0.72,
+      mono: direction * 0.66,
+      grade: direction * (82 + cues.tension * 110),
+      opsz: (cues.handPresence > 0.4 ? 1 : -1) * 62,
+      tracking: (cues.handOpenness >= 0.5 ? 1 : -1) * 0.18,
+      fontSize: direction * (18 + cues.curiosity * 22),
+      scaleX: direction * (0.38 + cues.handOpenness * 0.42),
+      scaleY: -direction * (0.32 + cues.tension * 0.44),
+      skew: direction * (9 + cues.curiosity * 12),
+      rotation: direction * (3 + cues.handPresence * 6),
+      stroke: cues.tension > 0.55 ? 3.8 : -1.6
     },
-    family: fallbackFamilies[participant.refinementStep] || "",
-    reasoning: early
-      ? "The form opens wider, testing how much space a feeling can hold."
-      : "A quieter adjustment lets the accumulated rhythm settle into the letters."
+    family: fallbackFamilies[step % fallbackFamilies.length],
+    reasoning: "The type turns sharply with the gathered cues, carrying their changing shape into a new form."
   };
 }
 
@@ -961,7 +1064,7 @@ async function requestTypeRefinement(participant, signal) {
       prompt: makeTypeRefinementPrompt(participant),
       format: typeRefinementSchema,
       stream: false,
-      options: { num_predict: 180, temperature: 0.55 }
+      options: { num_predict: 280, temperature: 0.82 }
     })
   });
   if (!response.ok) throw new Error(`Ollama returned ${response.status}`);
@@ -970,37 +1073,183 @@ async function requestTypeRefinement(participant, signal) {
   return parseTypeRefinement(data.response);
 }
 
-function applyTypeStateToWord(element, participant) {
-  const state = participant.currentTypeState;
-  const family = typefaceStacks[state.family] || typefaceStacks["Roboto Flex"];
-  const baseSize = Math.min(38, Math.max(16, window.innerWidth * 0.024));
-  const lengthScale = Math.min(1, 9 / element.textContent.length);
+function liveTypeState(baseState, participant, element) {
+  const state = { ...baseState };
+  if (!participant) return state;
+  if (!participant.cueHistory.length ||
+      (participant.wordCount === 0 && participant.refinementStep === 0)) return state;
+  const cues = cueSummary(participant);
+  state.weight = clamp(state.weight + (cues.tension - 0.5) * 150 + (cues.valence - 0.5) * 110, ...TYPE_STATE_RANGES.weight);
+  state.width = clamp(state.width + (cues.curiosity - 0.5) * 24, ...TYPE_STATE_RANGES.width);
+  state.slant = clamp(state.slant + (cues.curiosity - 0.5) * 3, ...TYPE_STATE_RANGES.slant);
+  state.fontSize = clamp(state.fontSize + (cues.curiosity - 0.5) * 10, ...TYPE_STATE_RANGES.fontSize);
+  state.tracking = clamp(state.tracking + (participant.smoothedHandOpenness - 0.5) * 0.12, ...TYPE_STATE_RANGES.tracking);
+  const isGrabbedWord = participant.wordGrab?.item?.element === element;
+  if (participant.twoHandActive && (!participant.wordGrab || isGrabbedWord)) {
+    const stretch = participant.twoHandStretch;
+    state.width = 25 + stretch * 126;
+    state.scaleX = 0.55 + stretch * 1.15;
+    state.scaleY = 1.8 - stretch * 1.1;
+    state.tracking = -0.08 + stretch * 0.43;
+  }
+  return state;
+}
 
-  element.style.color = "#d8d8d4";
+function applyTypeStateToWord(element, baseState, participant) {
+  if (!baseState) return;
+  const state = liveTypeState(baseState, participant, element);
+  const family = typefaceStacks[state.family] || typefaceStacks["Roboto Flex"];
+
+  element.style.color = "#ffffff";
   element.style.fontFamily = family;
-  element.style.fontStyle = state.slant < -2 ? "italic" : "normal";
+  element.style.fontStyle = "normal";
   element.style.fontWeight = String(Math.round(state.weight));
-  element.style.fontSize = `${Math.max(10, baseSize * lengthScale)}px`;
-  element.style.fontStretch = `${clamp(100 + (state.width - 100) * 0.3 + participant.handWidthNudge * 100, 80, 120)}%`;
-  element.style.letterSpacing = `${state.tracking + participant.smoothedHandOpenness * 0.008}em`;
+  element.style.fontSize = `${state.fontSize}px`;
+  element.style.fontStretch = `${state.width}%`;
+  element.style.letterSpacing = `${state.tracking}em`;
+  element.style.webkitTextStroke = `${state.stroke}px #ffffff`;
+  element.style.textShadow = "0 3px 22px rgb(0 0 0 / 78%)";
   element.style.fontVariationSettings = state.family === "Fraunces"
     ? `"wght" ${state.weight}, "opsz" ${state.opsz}, "SOFT" ${state.soft}, "WONK" ${state.wonk}`
     : state.family === "Recursive"
       ? `"MONO" ${state.mono}, "CASL" ${state.casual}, "wght" ${state.weight}, "slnt" ${state.slant}`
       : state.family === "Roboto Flex"
-        ? `"wght" ${state.weight}, "wdth" ${clamp(state.width + participant.handWidthNudge * 100, 25, 151)}, "slnt" ${state.slant}, "GRAD" ${state.grade}`
-        : "normal";
-  element.style.setProperty("--type-scale-x", String(state.scale * state.width / 100));
-  element.style.setProperty("--type-scale-y", String(state.scale));
+        ? `"wght" ${state.weight}, "wdth" ${state.width}, "slnt" ${state.slant}, "GRAD" ${state.grade}, "opsz" ${state.opsz}`
+        : state.family === "Bodoni Moda"
+          ? `"wght" ${state.weight}, "opsz" ${state.opsz}`
+          : state.family === "Space Grotesk"
+            ? `"wght" ${state.weight}`
+            : "normal";
+  element.style.setProperty("--type-scale-x", String(state.scaleX));
+  element.style.setProperty("--type-scale-y", String(state.scaleY));
+  element.style.setProperty("--word-skew", `${state.skew + state.slant * 0.35}deg`);
+  const baseRotation = Number(element.dataset.baseRotation || 0);
+  element.style.setProperty("--word-rotation", `${baseRotation + state.rotation}deg`);
 }
 
-function stylePoemWord(element, participant) {
-  applyTypeStateToWord(element, participant);
+function stylePoemWord(item, participant) {
+  applyTypeStateToWord(item.element, item.typeState, participant);
 }
 
 function styleAllPoemWords(participant) {
   for (const item of participant.wordItems) {
-    if (item?.element) stylePoemWord(item.element, participant);
+    if (item?.element) stylePoemWord(item, participant);
+  }
+  participant.element.style.setProperty("--accent-hue", String(participantAccentHue(participant)));
+}
+
+function blendTypeStates(left, right, amount = 0.5) {
+  const blended = { ...left };
+  for (const key of Object.keys(TYPE_STATE_RANGES)) {
+    blended[key] = clamp(left[key] + (right[key] - left[key]) * amount, ...TYPE_STATE_RANGES[key]);
+  }
+  blended.family = amount >= 0.5 ? right.family : left.family;
+  return blended;
+}
+
+function collectWordItems() {
+  const items = participants.flatMap((participant) =>
+    participant.wordItems.filter((item) => item?.element?.isConnected && item.typeState)
+  );
+  for (const keepsake of keepsakes) {
+    items.push(...(keepsake.wordItems ?? []).filter((item) =>
+      item?.element?.isConnected && item.typeState
+    ));
+  }
+  return items;
+}
+
+function wordPairKey(first, second) {
+  return [first.id, second.id].sort().join("::");
+}
+
+function wordsOverlap(first, second) {
+  const a = first.element.getBoundingClientRect();
+  const b = second.element.getBoundingClientRect();
+  const overlapX = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+  const overlapY = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+  return overlapX > Math.min(20, a.width * 0.24, b.width * 0.24) &&
+    overlapY > Math.min(14, a.height * 0.3, b.height * 0.3);
+}
+
+function mergeWordPair(first, second) {
+  if (!first?.typeState || !second?.typeState || first.element === second.element) return false;
+  const key = wordPairKey(first, second);
+  if (mergedWordPairs.has(key)) return false;
+  mergedWordPairs.add(key);
+  wordOverlapSince.delete(key);
+
+  const hybrid = blendTypeStates(first.typeState, second.typeState);
+  hybrid.weight = clamp(hybrid.weight + Math.abs(first.typeState.weight - second.typeState.weight) * 0.12, ...TYPE_STATE_RANGES.weight);
+  hybrid.slant = clamp(hybrid.slant - Math.abs(first.typeState.slant - second.typeState.slant) * 0.12, ...TYPE_STATE_RANGES.slant);
+  hybrid.soft = clamp(hybrid.soft + Math.abs(first.typeState.soft - second.typeState.soft) * 0.12, ...TYPE_STATE_RANGES.soft);
+  hybrid.wonk = clamp(hybrid.wonk + Math.abs(first.typeState.wonk - second.typeState.wonk) * 0.12, ...TYPE_STATE_RANGES.wonk);
+  hybrid.scaleX = clamp(hybrid.scaleX * 1.12, ...TYPE_STATE_RANGES.scaleX);
+  hybrid.scaleY = clamp(hybrid.scaleY * 1.08, ...TYPE_STATE_RANGES.scaleY);
+  hybrid.stroke = clamp(hybrid.stroke + 0.8, ...TYPE_STATE_RANGES.stroke);
+  const familyIndex = Math.abs((first.id + second.id).split("").reduce((sum, char) => sum + char.charCodeAt(0), 0)) % TYPE_FAMILY_POOL.length;
+  hybrid.family = TYPE_FAMILY_POOL[familyIndex];
+
+  for (const [index, item] of [first, second].entries()) {
+    item.typeState = {
+      ...hybrid,
+      rotation: clamp(hybrid.rotation + (index === 0 ? -1.6 : 1.6), ...TYPE_STATE_RANGES.rotation)
+    };
+    const owner = participants.find((participant) => participant.wordItems.includes(item));
+    applyTypeStateToWord(item.element, item.typeState, owner);
+    item.element.classList.remove("is-merged");
+    void item.element.offsetWidth;
+    item.element.classList.add("is-merged");
+  }
+
+  if (first.element.parentElement === second.element.parentElement &&
+      !first.element.closest(".keepsake-item")) {
+    const parentRect = first.element.parentElement.getBoundingClientRect();
+    const rectA = first.element.getBoundingClientRect();
+    const rectB = second.element.getBoundingClientRect();
+    const centerX = ((rectA.left + rectA.right + rectB.left + rectB.right) / 4 - parentRect.left) / parentRect.width;
+    const centerY = ((rectA.top + rectA.bottom + rectB.top + rectB.bottom) / 4 - parentRect.top) / parentRect.height;
+    [first, second].forEach((item, index) => {
+      item.element.style.left = `${centerX * 100}%`;
+      item.element.style.top = `${centerY * 100}%`;
+      item.element.dataset.dragX = index === 0 ? "-7" : "7";
+      item.element.dataset.dragY = "0";
+      item.element.style.setProperty("--drag-x", `${index === 0 ? -7 : 7}px`);
+      item.element.style.setProperty("--drag-y", "0px");
+    });
+  }
+
+  if (typeReasoning) typeReasoning.textContent = "Two words fuse into a shared voice, their differences still visible at the edges.";
+  return true;
+}
+
+function tryMergeReleasedWord(item) {
+  if (!item) return;
+  const other = collectWordItems().find((candidate) =>
+    candidate !== item && !mergedWordPairs.has(wordPairKey(item, candidate)) && wordsOverlap(item, candidate)
+  );
+  if (other) mergeWordPair(item, other);
+}
+
+function resolveWordMerges() {
+  const items = collectWordItems();
+  const activePairs = new Set();
+  for (let firstIndex = 0; firstIndex < items.length; firstIndex++) {
+    for (let secondIndex = firstIndex + 1; secondIndex < items.length; secondIndex++) {
+      const first = items[firstIndex];
+      const second = items[secondIndex];
+      if (first.element === second.element) continue;
+      const key = wordPairKey(first, second);
+      if (!wordsOverlap(first, second)) continue;
+      activePairs.add(key);
+      if (mergedWordPairs.has(key)) continue;
+      const startedAt = wordOverlapSince.get(key) ?? performance.now();
+      wordOverlapSince.set(key, startedAt);
+      if (performance.now() - startedAt >= 400) mergeWordPair(first, second);
+    }
+  }
+  for (const key of wordOverlapSince.keys()) {
+    if (!activePairs.has(key)) wordOverlapSince.delete(key);
   }
 }
 
@@ -1045,27 +1294,29 @@ async function refineTypography(participant, sessionId) {
   if (participant.generationId !== sessionId) return;
 
   const state = participant.currentTypeState;
-  const progress = participant.refinementStep / Math.max(1, participant.poemWordCount - 1);
-  const damping = 0.94 - progress * 0.8;
-  const limits = {
-    weight: [100, 1000], width: [75, 135], slant: [-10, 0], soft: [0, 100],
-    wonk: [0, 1], casual: [0, 1], mono: [0, 1], grade: [-200, 150],
-    opsz: [8, 144], tracking: [-0.08, 0.14], scale: [0.72, 1.35]
-  };
   for (const [key, delta] of Object.entries(refinement.deltas)) {
-    const [min, max] = limits[key];
-    if (min !== undefined) state[key] = clamp(state[key] + delta * damping, min, max);
+    const range = TYPE_STATE_RANGES[key];
+    if (range) state[key] = clamp(state[key] + delta, ...range);
   }
-  const familyMayChange = participant.refinementStep <= 8 && participant.refinementStep % 3 === 2;
-  const familyChanged = familyMayChange && refinement.family && refinement.family !== state.family;
+  const familyChanged = refinement.family && refinement.family !== state.family;
   if (familyChanged) state.family = refinement.family;
+  const latestWordIndex = participant.wordCount - 1;
+  for (const [index, item] of participant.wordItems.entries()) {
+    if (!item?.typeState) continue;
+    const wordInfluence = index === latestWordIndex ? 0.72 : 0.16;
+    for (const [key, delta] of Object.entries(refinement.deltas)) {
+      const range = TYPE_STATE_RANGES[key];
+      if (range) item.typeState[key] = clamp(item.typeState[key] + delta * wordInfluence, ...range);
+    }
+    if (familyChanged && index === latestWordIndex) item.typeState.family = state.family;
+  }
   participant.refinementStep += 1;
   styleAllPoemWords(participant);
   if (familyChanged) {
-    for (const item of participant.wordItems) {
-      if (!item?.element) continue;
-      item.element.classList.add("is-family-shifting");
-      requestAnimationFrame(() => item.element.classList.remove("is-family-shifting"));
+    const latestWord = participant.wordItems[latestWordIndex]?.element;
+    if (latestWord) {
+      latestWord.classList.add("is-family-shifting");
+      requestAnimationFrame(() => latestWord.classList.remove("is-family-shifting"));
     }
   }
   updateParticipantTypography(participant);
@@ -1080,14 +1331,23 @@ function revealPoemWord(participant, index) {
   element.setAttribute("aria-label", participant.poemWords[index]);
   element.dataset.dragX = "0";
   element.dataset.dragY = "0";
+  element.dataset.wordId = `word-${++nextWordId}`;
   element.style.left = `${position.x * 100}%`;
   element.style.top = `${position.y * 100}%`;
-  element.style.setProperty("--word-rotation", `${(Math.random() * 8 - 4).toFixed(2)}deg`);
-  element.style.setProperty("--local-scale-x", String(0.84 + Math.random() * 0.32));
-  element.style.setProperty("--local-scale-y", String(0.9 + Math.random() * 0.2));
-  stylePoemWord(element, participant);
+  element.dataset.baseRotation = index === 0 ? "0" : (Math.random() * 8 - 4).toFixed(2);
+  const typeState = { ...participant.currentTypeState };
+  if (index > 0) {
+    typeState.weight = clamp(typeState.weight + (Math.random() - 0.5) * 150, ...TYPE_STATE_RANGES.weight);
+    typeState.width = clamp(typeState.width + (Math.random() - 0.5) * 24, ...TYPE_STATE_RANGES.width);
+    typeState.fontSize = clamp(typeState.fontSize + (Math.random() - 0.5) * 12, ...TYPE_STATE_RANGES.fontSize);
+    typeState.scaleX = clamp(typeState.scaleX + (Math.random() - 0.5) * 0.36, ...TYPE_STATE_RANGES.scaleX);
+    typeState.scaleY = clamp(typeState.scaleY + (Math.random() - 0.5) * 0.32, ...TYPE_STATE_RANGES.scaleY);
+    typeState.rotation = clamp(typeState.rotation + (Math.random() - 0.5) * 8, ...TYPE_STATE_RANGES.rotation);
+  }
+  const item = { id: element.dataset.wordId, element, typeState };
+  participant.wordItems[index] = item;
+  stylePoemWord(item, participant);
   participant.contentElement.appendChild(element);
-  participant.wordItems[index] = { element };
   participant.wordCount = index + 1;
   updateParticipantTypography(participant);
 }
@@ -1180,13 +1440,17 @@ async function startWritingForParticipant(participant) {
   participant.poemWordCount = POEM_WORD_COUNT_MIN +
     Math.floor(Math.random() * (POEM_WORD_COUNT_MAX - POEM_WORD_COUNT_MIN + 1));
   participant.currentTypeState = makeNeutralTypeState();
+  participant.twoHandStretch = 0.5;
+  participant.twoHandActive = false;
+  participant.blockOffset = { x: 0, y: 0 };
+  participant.element.style.setProperty("--block-x", "0px");
+  participant.element.style.setProperty("--block-y", "0px");
   participant.refinementStep = 0;
   participant.cueHistory = [];
   participant.previousCueCenter = undefined;
   participant.lastCueSampleAt = 0;
   participant.lastHandStyleAt = 0;
   participant.smoothedHandOpenness = 0;
-  participant.handWidthNudge = 0;
   participant.refinementInFlight = false;
   participant.error = undefined;
   participant.completed = false;
@@ -1235,6 +1499,9 @@ function clearAll() {
     participant.manuallyPlaced = false;
     participant.remixCount = 0;
   }
+  wordOverlapSince.clear();
+  mergedWordPairs.clear();
+  lastCollisionTime = 0;
   updateStatus("Stage cleared", true);
   if (typeReasoning) typeReasoning.textContent = "";
   showToast("A new poem will begin when someone enters the frame.");
@@ -1267,6 +1534,7 @@ function matchHandsToFaces(gestureResults, faces) {
     }
     if (closestFace) {
       closestFace.participant.hand = hand;
+      hand.participant = closestFace.participant;
       availableFaces.delete(closestFace.participant);
     }
   }
@@ -1296,8 +1564,10 @@ function updateHandCursorAndGestures(hands) {
       cursor.style.left = `${hands[i].center.x * 100}%`;
       cursor.style.top = `${hands[i].center.y * 100}%`;
       cursor.querySelector(".hand-badge").textContent = "";
+      const hue = participantAccentHue(hands[i].participant, i);
+      cursor.style.setProperty("--cursor-hue", String(hue));
       const ringFill = cursor.querySelector(".progress-ring-fill");
-      ringFill.style.stroke = "#d8d8d4";
+      ringFill.style.stroke = `hsl(${hue} 96% 74%)`;
       ringFill.style.strokeDashoffset = RING_CIRCUMFERENCE * (1 - progress);
     }
 
@@ -1326,6 +1596,7 @@ function updateHandCursorAndGestures(hands) {
       }
       for (const p of participants) {
         if (p.wordGrab?.handSlot === i) {
+          tryMergeReleasedWord(p.wordGrab.item);
           p.wordGrab.element.classList.remove("is-grabbed");
           p.wordGrab = undefined;
         }
@@ -1349,6 +1620,8 @@ function updateHandCursorAndGestures(hands) {
     if (cursor) {
       cursor.style.left = `${activePoint.x * 100}%`;
       cursor.style.top = `${activePoint.y * 100}%`;
+      const hue = participantAccentHue(hand.participant, i);
+      cursor.style.setProperty("--cursor-hue", String(hue));
     }
 
     const badge = cursor?.querySelector(".hand-badge");
@@ -1388,9 +1661,11 @@ function updateHandCursorAndGestures(hands) {
             wordOwner = p;
             p.wordGrab = {
               element: item.element,
+              item,
               handSlot: i,
               lastX: x,
-              lastY: y
+              lastY: y,
+              lastAt: now
             };
             item.element.classList.add("is-grabbed");
             break;
@@ -1402,18 +1677,30 @@ function updateHandCursorAndGestures(hands) {
         const grab = wordOwner.wordGrab;
         const x = activePoint.x * window.innerWidth;
         const y = activePoint.y * window.innerHeight;
-        const dragX = Number(grab.element.dataset.dragX || 0) + x - grab.lastX;
-        const dragY = Number(grab.element.dataset.dragY || 0) + y - grab.lastY;
+        const deltaX = x - grab.lastX;
+        const deltaY = y - grab.lastY;
+        const elapsed = Math.max(1, now - grab.lastAt);
+        const velocityX = clamp(deltaX / elapsed * 16, -24, 24);
+        const velocityY = clamp(deltaY / elapsed * 16, -24, 24);
+        const dragX = Number(grab.element.dataset.dragX || 0) + deltaX;
+        const dragY = Number(grab.element.dataset.dragY || 0) + deltaY;
         grab.element.dataset.dragX = String(dragX);
         grab.element.dataset.dragY = String(dragY);
         grab.element.style.setProperty("--drag-x", `${dragX}px`);
         grab.element.style.setProperty("--drag-y", `${dragY}px`);
-        const slant = clamp(Number.parseFloat(grab.element.style.getPropertyValue("--local-slant") || "0") + (y - grab.lastY) * 0.018, -4, 4);
-        const scaleX = clamp(Number.parseFloat(grab.element.style.getPropertyValue("--local-scale-x") || "1") + (x - grab.lastX) * 0.00025, 0.78, 1.24);
-        grab.element.style.setProperty("--local-slant", `${slant}deg`);
-        grab.element.style.setProperty("--local-scale-x", String(scaleX));
+        const state = grab.item.typeState;
+        state.scaleX = clamp(state.scaleX + velocityX * 0.014, ...TYPE_STATE_RANGES.scaleX);
+        state.scaleY = clamp(state.scaleY + velocityY * 0.014, ...TYPE_STATE_RANGES.scaleY);
+        state.slant = clamp(state.slant - velocityX * 0.24, ...TYPE_STATE_RANGES.slant);
+        state.skew = clamp(state.skew + velocityY * 0.35, ...TYPE_STATE_RANGES.skew);
+        state.rotation = clamp(state.rotation + velocityX * 0.12, ...TYPE_STATE_RANGES.rotation);
+        state.weight = clamp(state.weight + velocityY * 12, ...TYPE_STATE_RANGES.weight);
+        state.tracking = clamp(state.tracking + velocityX * 0.0012, ...TYPE_STATE_RANGES.tracking);
+        state.stroke = clamp(state.stroke + Math.abs(velocityY) * 0.07, ...TYPE_STATE_RANGES.stroke);
+        applyTypeStateToWord(grab.element, state, wordOwner);
         grab.lastX = x;
         grab.lastY = y;
+        grab.lastAt = now;
       } else {
         const keepsake = keepsakes.find((k) => k.isGrabbed && k.grabHandSlot === i) ??
           keepsakes.find((k) => {
@@ -1434,6 +1721,7 @@ function updateHandCursorAndGestures(hands) {
     } else {
       for (const p of participants) {
         if (p.wordGrab?.handSlot === i) {
+          tryMergeReleasedWord(p.wordGrab.item);
           p.wordGrab.element.classList.remove("is-grabbed");
           p.wordGrab = undefined;
         }
@@ -1474,10 +1762,10 @@ function updateHandCursorAndGestures(hands) {
 
       if (effectiveGesture === "Open_Palm") {
         if (badge) badge.textContent = "";
-        if (ringFill) ringFill.style.stroke = "#d8d8d4";
+        if (ringFill) ringFill.style.stroke = `hsl(${participantAccentHue(hand.participant, i)} 96% 74%)`;
       } else if (effectiveGesture === "Thumb_Up") {
         if (badge) badge.textContent = "";
-        if (ringFill) ringFill.style.stroke = "#d8d8d4";
+        if (ringFill) ringFill.style.stroke = `hsl(${participantAccentHue(hand.participant, i)} 96% 74%)`;
       }
 
       if (progress >= 1 && !hold.triggered) {
@@ -1658,6 +1946,8 @@ function predictWebcam() {
       }
     }
 
+    resolveWordMerges();
+    resolveAllCollisions();
     for (const participant of participants) participant.hand = undefined;
     updateLiveReadout();
     updateControls();
