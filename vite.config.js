@@ -1,6 +1,7 @@
 export default {
   server: {
-    host: "127.0.0.1",
+    host: "localhost",
+    strictPort: true,
     proxy: {
       "/api/ollama": {
         target: "http://127.0.0.1:11434",
@@ -8,5 +9,9 @@ export default {
         rewrite: (path) => path.replace(/^\/api\/ollama/, "")
       }
     }
+  },
+  preview: {
+    host: "localhost",
+    strictPort: true
   }
 };

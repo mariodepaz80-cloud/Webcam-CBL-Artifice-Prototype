@@ -2,8 +2,6 @@ import { FaceLandmarker, GestureRecognizer, FilesetResolver } from "@mediapipe/t
 
 const stage = document.getElementById("stage");
 const video = document.getElementById("webcam");
-const skeletonCanvas = document.getElementById("hand-skeleton-canvas");
-const skeletonCtx = skeletonCanvas.getContext("2d");
 const vibeReadout = document.getElementById("vibe-readout");
 const ludicToast = document.getElementById("ludic-toast");
 const llmStatus = document.getElementById("llm-status");
@@ -21,30 +19,21 @@ const handCursors = [
   document.getElementById("hand-cursor-1")
 ];
 
-const MAX_WORDS = 18;
-const WORD_INTERVAL_MS = 1100;
+const MAX_WORDS = 20;
+const WORD_INTERVAL_MS = 1400;
 
-// Hold durations (ms) — fast & responsive
-const SUMMON_HOLD_MS = 3000;
-const JUDGE_HOLD_MS = 700;
-const FLICKER_GRACE_MS = 320;
+// Hold durations (in ms)
+const SUMMON_HOLD_MS = 4000;
+const JUDGE_HOLD_MS = 1200;
+const FLICKER_GRACE_MS = 350;
 
-// Immediate pinch-and-drop hysteresis (tight grab, instant release without drift)
-const PINCH_GRAB_THRESHOLD = 0.05;
-const PINCH_RELEASE_THRESHOLD = 0.068;
-const PINCH_COOLDOWN_MS = 220;
+// Pinch hysteresis: tighter threshold to grab, wider threshold to release cleanly
+const PINCH_GRAB_THRESHOLD = 0.048;
+const PINCH_RELEASE_THRESHOLD = 0.074;
+const PINCH_COOLDOWN_MS = 300;
 const RING_CIRCUMFERENCE = 2 * Math.PI * 26;
 
-// 21-point MediaPipe hand skeleton bone connections
-const HAND_CONNECTIONS = [
-  [0, 1], [1, 2], [2, 3], [3, 4],       // Thumb
-  [0, 5], [5, 6], [6, 7], [7, 8],       // Index
-  [5, 9], [9, 10], [10, 11], [11, 12],  // Middle
-  [9, 13], [13, 14], [14, 15], [15, 16],// Ring
-  [13, 17], [0, 17], [17, 18], [18, 19], [19, 20] // Pinky & Palm
-];
-
-// 9-emotion typographic & color palette (includes Silly, Skeptical, Euphoric, Angry)
+// 8-emotion typographic & color palette
 const emotionStyles = {
   CALM: {
     families: ["'DM Serif Display', serif", "'Fraunces', serif", "'Bodoni Moda', serif"],
@@ -52,34 +41,29 @@ const emotionStyles = {
     color: "#8bdcff"
   },
   JOY: {
-    families: ["'Fraunces', serif", "'Mountains of Christmas', cursive", "'Henny Penny', cursive"],
+    families: ["'Mountains of Christmas', cursive", "'Henny Penny', cursive", "'Kablammo', cursive"],
     style: "normal",
     color: "#ffe36e"
-  },
-  EUPHORIC: {
-    families: ["'Mountains of Christmas', cursive", "'Kablammo', cursive", "'Climate Crisis', sans-serif"],
-    style: "normal",
-    color: "#ffcf40"
-  },
-  SILLY: {
-    families: ["'Henny Penny', cursive", "'Kablammo', cursive", "'Rubik Glitch', sans-serif"],
-    style: "normal",
-    color: "#7ef2b2"
-  },
-  SKEPTICAL: {
-    families: ["'Bodoni Moda', serif", "'IBM Plex Mono', monospace", "'DM Serif Display', serif"],
-    style: "italic",
-    color: "#d4a5ff"
-  },
-  ANGRY: {
-    families: ["'Climate Crisis', sans-serif", "'Bungee', sans-serif", "'UnifrakturCook', serif"],
-    style: "normal",
-    color: "#ff3b30"
   },
   WOW: {
     families: ["'Bungee', sans-serif", "'Climate Crisis', sans-serif", "'Rubik Glitch', sans-serif"],
     style: "normal",
     color: "#ff78a8"
+  },
+  ANGER: {
+    families: ["'Climate Crisis', sans-serif", "'Bungee', sans-serif", "'Rubik Glitch', sans-serif"],
+    style: "normal",
+    color: "#ff3b30"
+  },
+  DISGUST: {
+    families: ["'Rubik Glitch', sans-serif", "'Henny Penny', cursive", "'UnifrakturCook', serif"],
+    style: "normal",
+    color: "#9be564"
+  },
+  FEAR: {
+    families: ["'IM Fell English', serif", "'Rubik Glitch', sans-serif", "'JetBrains Mono', monospace"],
+    style: "italic",
+    color: "#c792ea"
   },
   SAD: {
     families: ["'IM Fell English', serif", "'Fraunces', serif", "'UnifrakturCook', serif"],
@@ -103,7 +87,7 @@ const participants = Array.from(document.querySelectorAll(".face-text")).map((el
   intensity: 0,
   emotionScores: {},
   openness: 0.45,
-  stretchX: 1,
+  stretchX: 1, // Controlled by two-hand distance (4.1)
   landmarks: null,
   trackCenter: null,
   pos: { x: index === 0 ? 0.34 : 0.66, y: 0.44 },
@@ -122,6 +106,7 @@ const participants = Array.from(document.querySelectorAll(".face-text")).map((el
   error: undefined
 }));
 
+// Keepsake items stamped on screen (interactive & collidable!)
 const keepsakes = [];
 
 const handHoldState = [
@@ -135,87 +120,12 @@ let doubleThumbTriggered = false;
 let faceLandmarker;
 let gestureRecognizer;
 let lastVideoTime = -1;
-let lastUiSyncTime = 0;
 let modelsReady = false;
 let isPaused = false;
 let isStarting = false;
 let isSessionFinished = false;
 let selectedModel;
 let lastCollisionTime = 0;
-
-function resizeSkeletonCanvas() {
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
-  const width = window.innerWidth;
-  const height = window.innerHeight;
-  if (skeletonCanvas.width !== Math.round(width * dpr) || skeletonCanvas.height !== Math.round(height * dpr)) {
-    skeletonCanvas.width = Math.round(width * dpr);
-    skeletonCanvas.height = Math.round(height * dpr);
-  }
-  skeletonCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
-}
-
-window.addEventListener("resize", resizeSkeletonCanvas);
-resizeSkeletonCanvas();
-
-// 1) Draw glowing 21-point hand skeleton overlay
-function drawHandSkeletons(hands) {
-  const width = window.innerWidth;
-  const height = window.innerHeight;
-  skeletonCtx.clearRect(0, 0, width, height);
-
-  if (!hands.length || isSessionFinished) return;
-
-  hands.forEach((hand, slotIndex) => {
-    const lms = hand.landmarks;
-    if (!lms || lms.length < 21) return;
-
-    const pinching = handHoldState[slotIndex]?.isPinching;
-    const strokeColor = pinching ? "rgba(126, 242, 178, 0.9)" : "rgba(242, 198, 109, 0.78)";
-    const jointFill = pinching ? "#7ef2b2" : "#fff2a6";
-
-    // Draw bone lines
-    skeletonCtx.lineWidth = pinching ? 3 : 2.2;
-    skeletonCtx.strokeStyle = strokeColor;
-    skeletonCtx.lineCap = "round";
-    skeletonCtx.beginPath();
-    for (const [startIdx, endIdx] of HAND_CONNECTIONS) {
-      const a = lms[startIdx];
-      const b = lms[endIdx];
-      skeletonCtx.moveTo((1 - a.x) * width, a.y * height);
-      skeletonCtx.lineTo((1 - b.x) * width, b.y * height);
-    }
-    skeletonCtx.stroke();
-
-    // Draw landmark joints
-    for (let i = 0; i < lms.length; i++) {
-      const pt = lms[i];
-      const x = (1 - pt.x) * width;
-      const y = pt.y * height;
-      const isTip = i === 4 || i === 8 || i === 12 || i === 16 || i === 20;
-
-      skeletonCtx.beginPath();
-      skeletonCtx.arc(x, y, isTip ? 5 : 3.2, 0, Math.PI * 2);
-      skeletonCtx.fillStyle = isTip ? jointFill : "rgba(16, 16, 15, 0.9)";
-      skeletonCtx.fill();
-      skeletonCtx.lineWidth = 1.5;
-      skeletonCtx.strokeStyle = strokeColor;
-      skeletonCtx.stroke();
-    }
-
-    // Highlight pinch bridge between thumb tip (4) and index tip (8)
-    const thumb = lms[4];
-    const index = lms[8];
-    const dist = Math.hypot(thumb.x - index.x, thumb.y - index.y);
-    if (dist < 0.11) {
-      skeletonCtx.beginPath();
-      skeletonCtx.moveTo((1 - thumb.x) * width, thumb.y * height);
-      skeletonCtx.lineTo((1 - index.x) * width, index.y * height);
-      skeletonCtx.lineWidth = pinching ? 4 : 1.5;
-      skeletonCtx.strokeStyle = pinching ? "#7ef2b2" : "rgba(255, 255, 255, 0.45)";
-      skeletonCtx.stroke();
-    }
-  });
-}
 
 function showToast(message) {
   ludicToast.textContent = message;
@@ -239,7 +149,6 @@ function isClosedFist(landmarks) {
   return curledFingers >= 3;
 }
 
-// 3) Immediate Pinch-and-Drop state machine (no release drift, no thumbs-up needed)
 function updatePinchState(hand, slotIndex, now) {
   const hold = handHoldState[slotIndex];
   if (!hand || !hand.landmarks || hand.landmarks.length < 21) {
@@ -290,92 +199,62 @@ function handOpenness(landmarks) {
   return Math.max(0, Math.min(1, (averageSpread - 0.45) / 0.4));
 }
 
-// 4) Whole-Face Multi-Zone Emotion Detection (Silly, Skeptical, Euphoric, Angry + Joy, Wow, Focus, Sad, Calm)
+// 2) Whole-Face Multi-Zone Emotion Detection (Mouth + Cheeks + Nose + Eyes + Brows)
 function detectEmotion(categories = [], previousScores = {}) {
-  // Mouth & Jaw
-  const smileL = categoryScore(categories, "mouthSmileLeft");
-  const smileR = categoryScore(categories, "mouthSmileRight");
-  const smileAvg = (smileL + smileR) / 2;
-  const smirkAsymmetry = Math.abs(smileL - smileR);
-
-  const frownAvg = (categoryScore(categories, "mouthFrownLeft") + categoryScore(categories, "mouthFrownRight")) / 2;
+  const smile = (categoryScore(categories, "mouthSmileLeft") + categoryScore(categories, "mouthSmileRight")) / 2;
+  const cheekSquint = (categoryScore(categories, "cheekSquintLeft") + categoryScore(categories, "cheekSquintRight")) / 2;
+  const browDown = (categoryScore(categories, "browDownLeft") + categoryScore(categories, "browDownRight")) / 2;
+  const browInnerUp = categoryScore(categories, "browInnerUp");
+  const browOuterUp = (categoryScore(categories, "browOuterUpLeft") + categoryScore(categories, "browOuterUpRight")) / 2;
+  const mouthFrown = (categoryScore(categories, "mouthFrownLeft") + categoryScore(categories, "mouthFrownRight")) / 2;
   const mouthLowerDown = (categoryScore(categories, "mouthLowerDownLeft") + categoryScore(categories, "mouthLowerDownRight")) / 2;
+  const mouthUpperUp = (categoryScore(categories, "mouthUpperUpLeft") + categoryScore(categories, "mouthUpperUpRight")) / 2;
   const mouthPress = (categoryScore(categories, "mouthPressLeft") + categoryScore(categories, "mouthPressRight")) / 2;
-  const mouthPucker = categoryScore(categories, "mouthPucker");
-  const mouthFunnel = categoryScore(categories, "mouthFunnel");
-  const mouthLeft = categoryScore(categories, "mouthLeft");
-  const mouthRight = categoryScore(categories, "mouthRight");
-  const mouthSideShift = Math.abs(mouthLeft - mouthRight);
+  const mouthStretch = (categoryScore(categories, "mouthStretchLeft") + categoryScore(categories, "mouthStretchRight")) / 2;
+  const noseSneer = (categoryScore(categories, "noseSneerLeft") + categoryScore(categories, "noseSneerRight")) / 2;
+  const eyeWide = (categoryScore(categories, "eyeWideLeft") + categoryScore(categories, "eyeWideRight")) / 2;
+  const eyeSquint = (categoryScore(categories, "eyeSquintLeft") + categoryScore(categories, "eyeSquintRight")) / 2;
   const jawOpen = categoryScore(categories, "jawOpen");
   const jawForward = categoryScore(categories, "jawForward");
 
-  // Cheeks & Nose
-  const cheekSquint = (categoryScore(categories, "cheekSquintLeft") + categoryScore(categories, "cheekSquintRight")) / 2;
-  const cheekPuff = categoryScore(categories, "cheekPuff");
-  const noseSneer = (categoryScore(categories, "noseSneerLeft") + categoryScore(categories, "noseSneerRight")) / 2;
-
-  // Eyes & Brows
-  const eyeWide = (categoryScore(categories, "eyeWideLeft") + categoryScore(categories, "eyeWideRight")) / 2;
-  const eyeSquintL = categoryScore(categories, "eyeSquintLeft");
-  const eyeSquintR = categoryScore(categories, "eyeSquintRight");
-  const eyeSquint = (eyeSquintL + eyeSquintR) / 2;
-  const winkAsymmetry = Math.abs(eyeSquintL - eyeSquintR);
-
-  const browDown = (categoryScore(categories, "browDownLeft") + categoryScore(categories, "browDownRight")) / 2;
-  const browInnerUp = categoryScore(categories, "browInnerUp");
-  const browOuterL = categoryScore(categories, "browOuterUpLeft");
-  const browOuterR = categoryScore(categories, "browOuterUpRight");
-  const browOuterAvg = (browOuterL + browOuterR) / 2;
-  const browAsymmetry = Math.abs(browOuterL - browOuterR);
-
+  // Composite whole-face emotion scores
   const rawScores = {
-    // EUPHORIC: Big open-mouth laugh/grin + cheek lift + eye crinkle
-    EUPHORIC: (smileAvg * 0.5 + cheekSquint * 0.3) * (0.45 + Math.min(1, (jawOpen + browOuterAvg) * 1.4)),
+    // JOY: Duchenne smile (mouth corners + cheek lift)
+    JOY: smile * 0.72 + cheekSquint * 0.38,
 
-    // JOY: Genuine Duchenne smile (mouth + cheeks + eye squint) without wide open jaw
-    JOY: (smileAvg * 0.68 + cheekSquint * 0.32) * Math.max(0.2, 1 - jawOpen * 0.9),
+    // WOW: Wide eyes + open jaw + raised outer brows
+    WOW: eyeWide * 0.45 + jawOpen * 0.4 + browOuterUp * 0.25,
 
-    // SILLY: Goofy smirk, puffed cheeks, fish-face pucker, or wink + grin
-    SILLY: Math.max(
-      smirkAsymmetry * 1.25 + winkAsymmetry * 0.4,
-      cheekPuff * 1.05,
-      (mouthPucker + mouthFunnel) * 0.6 + winkAsymmetry * 0.5
-    ),
+    // ANGER: Requires lower-face tension (pressed lips / jaw thrust / sneer) combined with furrowed brow/squint
+    ANGER: (browDown * 0.45 + eyeSquint * 0.2) * (0.4 + Math.min(1, (mouthPress + jawForward + noseSneer) * 1.4)),
 
-    // SKEPTICAL: Asymmetric raised eyebrow + squinted eye + side/pressed mouth
-    SKEPTICAL: browAsymmetry * 0.95 + eyeSquint * 0.3 + (mouthPress + mouthSideShift) * 0.35,
+    // DISGUST: Mid-face & upper lip (nose wrinkle + upper lip curl) — works even if eyebrows are hidden!
+    DISGUST: noseSneer * 0.65 + mouthUpperUp * 0.45 + eyeSquint * 0.15,
 
-    // ANGRY: Furrowed brows + nose sneer + tense pressed/frowning lips or jaw thrust
-    ANGER: (browDown * 0.48 + noseSneer * 0.35) * (0.45 + Math.min(1, (mouthPress + jawForward + frownAvg) * 1.45)),
+    // FEAR: Wide eyes + horizontal lip stretch + inner brow raise
+    FEAR: eyeWide * 0.45 + mouthStretch * 0.5 + browInnerUp * 0.3,
 
-    // WOW: Wide eyes + open jaw + raised outer brows (without big smile)
-    WOW: (eyeWide * 0.48 + jawOpen * 0.38 + browOuterAvg * 0.25) * Math.max(0.15, 1 - smileAvg * 1.2),
+    // SAD: Drooping mouth corners + lower lip pull + inner brow raise (not triggered by brows alone)
+    SAD: mouthFrown * 0.6 + mouthLowerDown * 0.25 + browInnerUp * 0.35,
 
-    // SAD: Drooping mouth corners + lower lip pull + inner brow raise
-    SAD: mouthFrown * 0.62 + mouthLowerDown * 0.25 + browInnerUp * 0.32,
-
-    // FOCUS: Narrowed eyes + mild brow furrow while mouth stays relaxed
-    FOCUS: (eyeSquint * 0.55 + browDown * 0.4) * Math.max(0, 1 - (smileAvg + mouthFrown + jawOpen + noseSneer) * 1.8)
+    // FOCUS: Squinting eyes + mild brow furrow while mouth stays neutral/relaxed
+    FOCUS: (eyeSquint * 0.55 + browDown * 0.4) * Math.max(0, 1 - (smile + mouthFrown + jawOpen) * 1.8)
   };
 
-  // Rename internal key ANGER -> ANGRY to match emotionStyles
-  rawScores.ANGRY = rawScores.ANGER;
-  delete rawScores.ANGER;
-
+  // Smooth scores across frames so expressions feel natural and stable
   const smoothed = {};
-  const alpha = 0.36;
+  const alpha = 0.35;
   for (const key of Object.keys(rawScores)) {
     const prev = previousScores[key] ?? 0;
     smoothed[key] = prev * (1 - alpha) + rawScores[key] * alpha;
   }
 
   const thresholds = {
-    EUPHORIC: 0.32,
-    JOY: 0.27,
-    SILLY: 0.25,
-    SKEPTICAL: 0.24,
-    ANGRY: 0.24,
+    JOY: 0.28,
     WOW: 0.26,
+    ANGER: 0.24,
+    DISGUST: 0.24,
+    FEAR: 0.25,
     SAD: 0.24,
     FOCUS: 0.26
   };
@@ -414,16 +293,6 @@ function applyEmotionStyle(word, emotion, intensity) {
   word.style.color = style.color;
 }
 
-function triggerWordMorph(wordElement, newEmotion, intensity, newText = null) {
-  applyEmotionStyle(wordElement, newEmotion, intensity);
-  if (newText !== null) {
-    wordElement.textContent = newText;
-  }
-  wordElement.classList.remove("is-morphing");
-  void wordElement.offsetWidth;
-  wordElement.classList.add("is-morphing");
-}
-
 function faceCenter(landmarks) {
   const xs = landmarks.map((point) => point.x);
   const ys = landmarks.map((point) => point.y);
@@ -436,7 +305,7 @@ function faceCenter(landmarks) {
 function updateParticipantTypography(participant) {
   const { element, openness, stretchX, emotion, intensity, landmarks, pos, manuallyPlaced, isGrabbed } = participant;
 
-  // Follow head only before the user has pinched & placed the text block
+  // 1) Only auto-follow head if the user has NEVER pinched & placed the text block
   if (!manuallyPlaced && !isGrabbed && landmarks) {
     const center = faceCenter(landmarks);
     const targetX = Math.max(0.18, Math.min(0.82, center.x));
@@ -445,10 +314,7 @@ function updateParticipantTypography(participant) {
     pos.y += (targetY - pos.y) * 0.22;
   }
 
-  // Keep scale stable when manually placed so opening fingers never makes the text jump
-  const baseScale = manuallyPlaced
-    ? 0.94 + intensity * 0.24
-    : (0.84 + intensity * 0.36) * (0.76 + openness * 0.54);
+  const baseScale = (0.84 + intensity * 0.38) * (0.76 + openness * 0.56);
   const scaleX = baseScale * stretchX;
   const scaleY = baseScale;
 
@@ -456,6 +322,7 @@ function updateParticipantTypography(participant) {
   element.style.top = `${pos.y * 100}%`;
   element.style.fontWeight = Math.round(100 + openness * 800);
   element.style.webkitTextStrokeWidth = `${openness * 2.1}px`;
+  // Combine hand openness and two-hand stretch into letterSpacing
   const spacing = (-0.04 + openness * 0.08) + (stretchX - 1) * 0.16;
   element.style.letterSpacing = `${spacing.toFixed(3)}em`;
   element.style.transform = `translate(-50%, -50%) scale(${scaleX.toFixed(3)}, ${scaleY.toFixed(3)})`;
@@ -467,7 +334,7 @@ function updateParticipantTypography(participant) {
     : participant.remixCount > 0
       ? ` · REMIX #${participant.remixCount}`
       : manuallyPlaced
-        ? " · PLACED"
+        ? " · PINNED"
         : "";
   label.textContent = `P${participant.index + 1} · ${emotion}${statusTag}`;
 }
@@ -479,7 +346,7 @@ function updateKeepsakeTransform(k) {
   k.element.classList.toggle("is-grabbed", k.isGrabbed);
 }
 
-// 5) Collision Visual Morphing Between Words (P1 <-> P2 or Active <-> Keepsake)
+// 3) Unified Collision & Conflict Engine (Two-Person OR Solo Active vs. Keepsake!)
 function resolveAllCollisions() {
   const collidables = [];
 
@@ -492,7 +359,8 @@ function resolveAllCollisions() {
         wordsElement: p.wordsElement,
         pos: p.pos,
         emotion: p.emotion,
-        intensity: p.intensity
+        intensity: p.intensity,
+        labelPrefix: `P${p.index + 1}`
       });
     }
   }
@@ -505,7 +373,8 @@ function resolveAllCollisions() {
       wordsElement: k.wordsElement,
       pos: k.pos,
       emotion: k.emotion,
-      intensity: k.intensity
+      intensity: k.intensity,
+      labelPrefix: k.labelPrefix
     });
   }
 
@@ -523,7 +392,8 @@ function resolveAllCollisions() {
       const overlapX = Math.min(rA.right, rB.right) - Math.max(rA.left, rB.left);
       const overlapY = Math.min(rA.bottom, rB.bottom) - Math.max(rA.top, rB.top);
 
-      if (overlapX > 14 && overlapY > 14) {
+      if (overlapX > 16 && overlapY > 16) {
+        // Repel both items smoothly apart
         const dx = a.pos.x - b.pos.x;
         const dy = a.pos.y - b.pos.y;
         const dist = Math.hypot(dx, dy) || 0.01;
@@ -542,7 +412,7 @@ function resolveAllCollisions() {
         if (b.type === "keepsake") updateKeepsakeTransform(b.ref);
 
         const now = performance.now();
-        if (now - lastCollisionTime > 850) {
+        if (now - lastCollisionTime > 950) {
           lastCollisionTime = now;
           a.element.classList.remove("is-colliding");
           b.element.classList.remove("is-colliding");
@@ -550,38 +420,30 @@ function resolveAllCollisions() {
           a.element.classList.add("is-colliding");
           b.element.classList.add("is-colliding");
 
+          // Cross-pollinate fonts, colors & swap a couple of words between the colliding texts!
           const wordsA = Array.from(a.wordsElement.querySelectorAll(".typed-word"));
           const wordsB = Array.from(b.wordsElement.querySelectorAll(".typed-word"));
 
-          // Morph alternating words into the colliding partner's typography & color
           wordsA.forEach((word, idx) => {
-            if (idx % 2 === 1) {
-              triggerWordMorph(word, b.emotion, Math.max(0.7, b.intensity));
-            }
+            if (idx % 2 === 1) applyEmotionStyle(word, b.emotion, Math.max(0.65, b.intensity));
           });
           wordsB.forEach((word, idx) => {
-            if (idx % 2 === 0) {
-              triggerWordMorph(word, a.emotion, Math.max(0.7, a.intensity));
-            }
+            if (idx % 2 === 0) applyEmotionStyle(word, a.emotion, Math.max(0.65, a.intensity));
           });
 
-          // Morph & swap up to 2 words between the two colliding phrases
-          if (wordsA.length >= 3 && wordsB.length >= 3) {
-            const swaps = [
-              [Math.floor(wordsA.length * 0.35), Math.floor(wordsB.length * 0.65)],
-              [Math.floor(wordsA.length * 0.7), Math.floor(wordsB.length * 0.3)]
-            ];
-            for (const [idxA, idxB] of swaps) {
-              if (wordsA[idxA] && wordsB[idxB]) {
-                const textA = wordsA[idxA].textContent;
-                const textB = wordsB[idxB].textContent;
-                triggerWordMorph(wordsA[idxA], b.emotion, Math.max(0.75, b.intensity), textB);
-                triggerWordMorph(wordsB[idxB], a.emotion, Math.max(0.75, a.intensity), textA);
-              }
-            }
+          // Swap 2 words between them so they literally merge/conflict semantically too!
+          if (wordsA.length >= 4 && wordsB.length >= 4) {
+            const idxA = Math.floor(wordsA.length / 2);
+            const idxB = Math.floor(wordsB.length / 2);
+            const tempText = wordsA[idxA].textContent;
+            wordsA[idxA].textContent = wordsB[idxB].textContent;
+            wordsB[idxB].textContent = tempText;
           }
 
-          showToast(`💥 Word Morph! ${a.emotion} × ${b.emotion} collided & blended`);
+          const conflictTitle = a.type === "keepsake" || b.type === "keepsake"
+            ? `💥 Conflict & Merge! ${a.emotion} collided with your past ${b.emotion}`
+            : `💥 P1 & P2 collided! Merged ${a.emotion} × ${b.emotion}`;
+          showToast(conflictTitle);
         }
       }
     }
@@ -590,7 +452,7 @@ function resolveAllCollisions() {
 
 function stampKeepsake(participant) {
   if (participant.wordCount === 0) {
-    showToast("Generate words first before stamping a layer with 👍");
+    showToast("Generate some words first before keeping with 👍");
     return;
   }
 
@@ -599,22 +461,24 @@ function stampKeepsake(participant) {
   clone.classList.remove("face-text", "is-grabbed", "is-colliding");
   clone.classList.add("keepsake-item");
 
+  // Offset slightly so the next generated text doesn't immediately overlap
   const keptPos = {
     x: Math.max(0.16, Math.min(0.84, participant.pos.x)),
     y: Math.max(0.16, Math.min(0.84, participant.pos.y))
   };
 
   const label = clone.querySelector(".participant-label");
-  if (label) label.textContent = `★ LAYER · P${participant.index + 1} (${participant.emotion})`;
+  if (label) label.textContent = `★ KEPT · P${participant.index + 1} (${participant.emotion})`;
   keepsakeLayer.appendChild(clone);
 
   const keepsakeObj = {
     element: clone,
     wordsElement: clone.querySelector(".sentence-words"),
     pos: keptPos,
-    scale: 0.88,
+    scale: 0.86,
     emotion: participant.emotion,
     intensity: participant.intensity,
+    labelPrefix: `P${participant.index + 1}`,
     isGrabbed: false,
     grabHandSlot: undefined
   };
@@ -622,21 +486,22 @@ function stampKeepsake(participant) {
   keepsakes.push(keepsakeObj);
 
   resetParticipantSession(participant, false);
+  // Place next active text in a fresh spot so user can collide them if they want!
   participant.pos.x = keptPos.x < 0.5 ? 0.68 : 0.32;
   participant.pos.y = 0.36;
   participant.manuallyPlaced = false;
-  showToast(`👍 Layer stamped! Hold ✋ 3s for new words, then pinch 🤏 to collide them!`);
+  showToast(`👍 Kept! Hold ✋ 4s for another sentence, then collide them with 🤏!`);
 }
 
 function remixParticipant(participant) {
   if (participant.wordCount === 0 && !participant.writing) {
-    showToast("Nothing to remix yet — hold ✋ for 3s to summon!");
+    showToast("Nothing to remix yet — hold ✋ for 4s to summon!");
     return;
   }
 
   participant.remixCount += 1;
   participant.element.classList.add("is-discarding");
-  showToast(`👎 Remixing P${participant.index + 1} with fresh energy…`);
+  showToast(`👎 Tough crowd! Remixing P${participant.index + 1} with new attitude…`);
 
   setTimeout(() => {
     participant.element.classList.remove("is-discarding");
@@ -644,9 +509,10 @@ function remixParticipant(participant) {
     if (participant.hasFace) {
       void startWritingForParticipant(participant);
     }
-  }, 480);
+  }, 520);
 }
 
+// 4.2) Double Thumbs Up: Complete Interaction & Show Finale Poster
 function finishInteraction() {
   if (isSessionFinished) return;
   isSessionFinished = true;
@@ -659,11 +525,10 @@ function finishInteraction() {
     p.isGrabbed = false;
   }
   for (const cursor of handCursors) cursor.hidden = true;
-  skeletonCtx.clearRect(0, 0, window.innerWidth, window.innerHeight);
 
   stage.classList.add("is-finished");
   finaleOverlay.hidden = false;
-  showToast("👍👍 Poster locked! Your typographic composition is complete.");
+  showToast("👍👍 Interaction finished! Your typographic poster is complete.");
   updateControls();
 }
 
@@ -724,7 +589,7 @@ function updateLiveReadout() {
 
   vibeReadout.textContent = present.map((participant) => {
     const hand = participant.hasHand
-      ? `wt ${Math.round(participant.openness * 100)}%`
+      ? `wt ${Math.round(participant.openness * 100)}% · wd ${Math.round(participant.stretchX * 100)}%`
       : "no hand";
     return `P${participant.index + 1}: ${participant.emotion} (${Math.round(participant.intensity * 100)}%) · ${hand}`;
   }).join("  |  ");
@@ -740,7 +605,7 @@ function updateSessionStatus() {
   }
   if (active) {
     updateStatus(`Streaming live type (${active} active)`, true);
-    showToast("✨ Writing… Pinch 🤏 anywhere to place · Collide to morph");
+    showToast("✨ Writing… Pinch 🤏 to move · 🙌 Width · 👍 Keep · 👍👍 Finish");
     return;
   }
 
@@ -751,8 +616,8 @@ function updateSessionStatus() {
     return;
   }
   if (completed) {
-    updateStatus("Sentence complete · Pinch 🤏 to place · 👍 Stamp layer", true);
-    showToast("Done! Pinch 🤏 to place · 👍 Stamp layer · 👎 Remix");
+    updateStatus("Sentence complete · 👍 Keep · 👎 Remix · 👍👍 Finish", true);
+    showToast("Done! 👍 Keep & layer · 👎 Remix · 👍👍 Finish");
   }
 }
 
@@ -790,15 +655,16 @@ async function checkOllama() {
 
 function buildPrompt(participant) {
   const remixInstruction = participant.remixCount > 0
-    ? `The user rejected attempt #${participant.remixCount} with a thumbs-down! Reply with cheeky wit and bold imagery.`
-    : "Speak directly to the person in front of the camera in a vivid, expressive voice.";
+    ? `The user rejected your previous ${participant.remixCount} attempt(s) with a thumbs-down! Respond with playful theatrical flair, cheeky wit, or bold curiosity to win them over.`
+    : "Speak directly to the person in front of the camera in a playful, expressive, human-like voice.";
 
   return [
     "You are a playful typographic AI installation reacting to a person in real time.",
-    `Person ${participant.index + 1} has a ${participant.emotion.toLowerCase()} expression (intensity ${participant.intensity.toFixed(2)}).`,
+    "The camera estimates visible facial expression only; do not claim to know their true inner feelings.",
+    `Person ${participant.index + 1} currently shows a ${participant.emotion.toLowerCase()} expression (intensity ${participant.intensity.toFixed(2)}).`,
     remixInstruction,
-    "Write 15 to 18 unique English words as one rhythmic sentence.",
-    "No repeated words, no labels, no quotes, no markdown."
+    "Write exactly 20 unique English words as one vivid, rhythmic sentence.",
+    "Avoid repeating words. Output only the sentence, with no labels, quotes, numbers, or markdown."
   ].join(" ");
 }
 
@@ -867,11 +733,10 @@ async function generateSentence(participant, sessionId) {
         model: selectedModel ?? modelInput.value.trim(),
         prompt: buildPrompt(participant),
         stream: true,
-        keep_alive: "10m",
         options: {
-          num_predict: 64,
+          num_predict: 96,
           repeat_penalty: 1.2,
-          repeat_last_n: 48,
+          repeat_last_n: 64,
           temperature: 0.85
         }
       })
@@ -1012,7 +877,7 @@ function clearAll() {
     participant.stretchX = 1;
   }
   updateStatus("Stage cleared", true);
-  showToast("Stage cleared · Hold ✋ for 3s to start");
+  showToast("Stage cleared · Hold ✋ for 4s to start");
   updateControls();
 }
 
@@ -1053,7 +918,7 @@ function updateHandCursorAndGestures(hands, detectedFaceCount) {
   if (isSessionFinished) return;
   const now = performance.now();
 
-  // Double Thumbs Up: Complete Interaction & Show Finale Poster
+  // Check for 4.2: Double Thumbs Up (both hands showing Thumb_Up simultaneously)
   const bothThumbsUp = hands.length === 2 &&
     hands[0].gesture === "Thumb_Up" &&
     hands[1].gesture === "Thumb_Up";
@@ -1086,13 +951,15 @@ function updateHandCursorAndGestures(hands, detectedFaceCount) {
     doubleThumbTriggered = false;
   }
 
-  const anyHandPinching = hands.some((h, idx) => updatePinchState(h, idx, now));
+  // Check for 4.1: Two-hand horizontal spread (when 1 person uses both hands to widen/narrow text)
   const twoHandsInFrame = hands.length === 2 && detectedFaceCount <= 1;
+  const anyHandPinching = hands.some((h, idx) => updatePinchState(h, idx, now));
 
   if (twoHandsInFrame && !anyHandPinching &&
       hands[0].gesture !== "Thumb_Up" && hands[0].gesture !== "Thumb_Down" &&
       hands[1].gesture !== "Thumb_Up" && hands[1].gesture !== "Thumb_Down") {
     const spanX = Math.abs(hands[0].center.x - hands[1].center.x);
+    // Map horizontal span (0.12 -> 0.72) to stretchX (0.62 narrow -> 1.75 wide)
     const targetStretch = Math.max(0.62, Math.min(1.75, 0.45 + spanX * 1.85));
     const activePerson = participants.find((p) => p.hasFace) ?? participants[0];
     if (activePerson) {
@@ -1111,6 +978,7 @@ function updateHandCursorAndGestures(hands, detectedFaceCount) {
         hold.gesture = null;
         hold.triggered = false;
       }
+      // Ensure anything grabbed by this missing hand is released cleanly
       for (const p of participants) {
         if (p.grabHandSlot === i) {
           p.isGrabbed = false;
@@ -1149,18 +1017,19 @@ function updateHandCursorAndGestures(hands, detectedFaceCount) {
         ? "Open_Palm"
         : hand.gesture;
 
-    // Immediate Pinch-and-Drop (grabs nearest text or layer, drops cleanly in place on release)
+    // 1 & 3) Pinch & Drag active text OR keepsake text (releases cleanly when fingers open!)
     if (pinching) {
       badge.textContent = "🤏";
       ringFill.style.strokeDashoffset = RING_CIRCUMFERENCE;
       hold.gesture = null;
 
+      // Check if this hand slot is already holding a participant block or a keepsake
       let grabbedItem =
         participants.find((p) => p.isGrabbed && p.grabHandSlot === i) ??
         keepsakes.find((k) => k.isGrabbed && k.grabHandSlot === i);
 
       if (!grabbedItem) {
-        let bestDist = 0.28;
+        let bestDist = 0.26;
         for (const p of participants) {
           if (p.element.hidden) continue;
           const d = Math.hypot(activePoint.x - p.pos.x, activePoint.y - p.pos.y);
@@ -1190,6 +1059,7 @@ function updateHandCursorAndGestures(hands, detectedFaceCount) {
       }
       continue;
     } else {
+      // Cleanly drop whatever this hand was holding so it stays still where left
       for (const p of participants) {
         if (p.grabHandSlot === i) {
           p.isGrabbed = false;
@@ -1356,9 +1226,7 @@ async function setupAI() {
 async function startCamera() {
   vibeReadout.textContent = "Requesting camera access…";
   try {
-    const stream = await navigator.mediaDevices.getUserMedia({
-      video: { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } }
-    });
+    const stream = await navigator.mediaDevices.getUserMedia({ video: true });
     video.srcObject = stream;
     video.addEventListener("loadeddata", predictWebcam, { once: true });
   } catch (error) {
@@ -1402,12 +1270,12 @@ function predictWebcam() {
     }
 
     const detectedHands = matchHandsToFaces(gestureResults, faces);
-    drawHandSkeletons(detectedHands);
     updateHandCursorAndGestures(detectedHands, faces.length);
 
     for (const participant of participants) {
       const hand = participant.hand;
       participant.hasHand = Boolean(hand);
+      // Only update openness if hand is NOT pinching and NOT using two-hand width stretch
       const slotIndex = hand?.slotIndex;
       const isPinchActive = slotIndex !== undefined && handHoldState[slotIndex]?.isPinching;
       const isTwoHandMode = detectedHands.length === 2 && faces.length <= 1;
@@ -1432,13 +1300,8 @@ function predictWebcam() {
     }
 
     for (const participant of participants) participant.hand = undefined;
-
-    // Throttle bottom HUD readout updates to 10fps for smoother 60fps rendering
-    if (nowInMs - lastUiSyncTime > 100) {
-      lastUiSyncTime = nowInMs;
-      updateLiveReadout();
-      updateControls();
-    }
+    updateLiveReadout();
+    updateControls();
   }
 
   requestAnimationFrame(predictWebcam);
