@@ -1,5 +1,4 @@
 import { FaceLandmarker, GestureRecognizer, FilesetResolver } from "@mediapipe/tasks-vision";
-import QRCode from "qrcode";
 import "@fontsource-variable/roboto-flex/full.css";
 import "@fontsource-variable/fraunces/full.css";
 import "@fontsource-variable/fraunces/full-italic.css";
@@ -25,42 +24,29 @@ function initInstallation() {
   const skeletonCtx = skeletonCanvas ? skeletonCanvas.getContext("2d") : null;
   const vibeReadout = document.getElementById("vibe-readout");
   const ludicToast = document.getElementById("ludic-toast");
-  const llmStatus = document.getElementById("llm-status");
-  const modelInput = document.getElementById("model-name");
-  const writeButton = document.getElementById("write-button");
+  const defaultModel = "llava:latest";
   const openingOverlay = document.getElementById("opening-overlay");
   const openingStartButton = document.getElementById("opening-start-button");
   const openingStatus = document.getElementById("opening-status");
-  const pauseButton = document.getElementById("pause-button");
-  const clearButton = document.getElementById("clear-button");
-  const restartButton = document.getElementById("restart-button");
-  const finaleOverlay = document.getElementById("finale-overlay");
-  const poemQrCanvas = document.getElementById("poem-qr-canvas");
-  const keepsakePreviewCanvas = document.getElementById("keepsake-preview-canvas");
-  const qrStatus = document.getElementById("qr-status");
-  const typeReasoning = document.getElementById("type-reasoning");
-  const drawerToggle = document.getElementById("drawer-toggle");
-  const studioDrawer = document.getElementById("studio-drawer");
-  const infographicToggle = document.getElementById("infographic-toggle");
-  const typeInfographic = document.getElementById("type-infographic");
-  const infographicSpecimen = document.getElementById("infographic-specimen");
-  const infoFamilyEl = document.getElementById("info-family");
-  const infoDriverEl = document.getElementById("info-driver");
-  const infographicAxesEl = document.getElementById("infographic-axes");
   const keepsakeLayer = document.getElementById("keepsake-layer");
   const handCursors = [
     document.getElementById("hand-cursor-0"),
     document.getElementById("hand-cursor-1")
   ];
 
-  // Deliberate, unhurried one-word-at-a-time pacing (2.5s to 3.2s per word)
-  const WORD_INTERVAL_MIN_MS = 2500;
-  const WORD_INTERVAL_MAX_MS = 3200;
-  const SECOND_HALF_INTERVAL_MIN_MS = 650;
-  const SECOND_HALF_INTERVAL_MAX_MS = 900;
-  const POEM_LINE_HEIGHT = 128;
+  // Deliberate, unhurried one-word-at-a-time pacing (2s to 3s per word)
+  const WORD_INTERVAL_MIN_MS = 2000;
+  const WORD_INTERVAL_MAX_MS = 3000;
+  const SECOND_HALF_INTERVAL_MIN_MS = 2000;
+  const SECOND_HALF_INTERVAL_MAX_MS = 3000;
+  const OPENING_PAUSE_MS = 5000;
+  const MAX_POEM_LINE_HEIGHT = 128;
+  const MAX_POEM_LINES = 6;
+  const MAX_POEM_WORDS_PER_LINE = 12;
+  const POEM_WORD_PADDING = 8;
   const FACE_TRACKING_INTERVAL_MS = 1000 / 12;
   const CUE_HISTORY_LIMIT = 12;
+  const poemMeasureContext = document.createElement("canvas").getContext("2d");
 
   const TYPE_FAMILY_POOL = [
     "Fraunces",
@@ -77,12 +63,30 @@ function initInstallation() {
     CURIOSITY: ["Recursive", "Space Grotesk", "Fraunces"],
     SURPRISED: ["Space Grotesk", "Fraunces", "Roboto Flex"],
     ANGER: ["Space Grotesk", "Recursive", "Roboto Flex"],
+    FRUSTRATED: ["Space Grotesk", "Recursive", "Roboto Flex"],
+    IRRITATED: ["Recursive", "Space Grotesk", "IM Fell English"],
     DISGUST: ["Recursive", "Space Grotesk", "IM Fell English"],
     FEAR: ["IM Fell English", "Bodoni Moda", "Fraunces"],
     SAD: ["Bodoni Moda", "IM Fell English", "Fraunces"],
     CONFUSED: ["Recursive", "IM Fell English", "Fraunces"],
     FOCUS: ["Recursive", "Space Grotesk", "Roboto Flex"],
     NEUTRAL: ["Roboto Flex", "Bodoni Moda", "Space Grotesk"]
+  };
+
+  const EMOTION_POEM_GUIDANCE = {
+    HAPPY: "Keep the emotional weather bright, warm, playful, or buoyant. Avoid grief, loneliness, bleakness, and loss-centered imagery.",
+    VERY_HAPPY: "Make the emotional weather exuberant, generous, and alive. Avoid mournful, bleak, or loss-centered imagery.",
+    CURIOSITY: "Build wonder through questions, strange details, and discovery; do not turn the scene mournful or threatening.",
+    SURPRISED: "Use astonishment, sudden change, and vivid revelation; do not make the dominant mood sorrowful or bleak.",
+    ANGER: "Keep anger present as heat, friction, resistance, or a clear boundary; favor nonviolent agency over soothing, forgiveness, or forced cheer.",
+    FRUSTRATED: "Keep the pressure of obstruction, delay, or a blocked intention audible; let the speaker find agency without turning the poem sad or instantly soothing it away.",
+    IRRITATED: "Use restless edges, small repeated annoyances, or dry wit; avoid sinking into grief or resolving everything with forced calm.",
+    DISGUST: "Center aversion, recoil, or the act of drawing a boundary; avoid making the poem celebratory or grief-centered.",
+    FEAR: "Keep uncertainty and vigilance present, with grounded details and a small measure of agency; avoid a cheerful or triumphant tone.",
+    SAD: "Use tenderness, absence, and quiet grief without forcing optimism or a sudden happy resolution.",
+    CONFUSED: "Let uncertainty, contradiction, and disorientation shape the images; do not turn confusion into despair or easy certainty.",
+    FOCUS: "Use deliberate, precise action and concentrated sensory detail; avoid unrelated grief or exuberance.",
+    NEUTRAL: "Keep the emotional tone observant and open, allowing a subtle turn without imposing a strong opposite mood."
   };
 
   const TYPE_STATE_RANGES = {
@@ -122,25 +126,6 @@ function initInstallation() {
     rotation: 16,
     stroke: 5
   };
-
-  const INFOGRAPHIC_AXIS_SPECS = [
-    { key: "weight", label: "WGHT", min: 100, max: 1000, format: (v) => `${Math.round(v)}` },
-    { key: "width", label: "WDTH", min: 25, max: 151, format: (v) => `${Math.round(v)}%` },
-    { key: "slant", label: "SLNT", min: -15, max: 0, format: (v) => `${v.toFixed(1)}°` },
-    { key: "opsz", label: "OPSZ", min: 8, max: 144, format: (v) => `${Math.round(v)}` },
-    { key: "soft", label: "SOFT", min: 0, max: 100, format: (v) => `${Math.round(v)}` },
-    { key: "wonk", label: "WONK", min: 0, max: 1, format: (v) => v.toFixed(2) },
-    { key: "casual", label: "CASL", min: 0, max: 1, format: (v) => v.toFixed(2) },
-    { key: "mono", label: "MONO", min: 0, max: 1, format: (v) => v.toFixed(2) },
-    { key: "grade", label: "GRAD", min: -200, max: 150, format: (v) => `${Math.round(v)}` },
-    { key: "tracking", label: "TRACK", min: -0.08, max: 0.35, format: (v) => `${v.toFixed(2)}em` },
-    { key: "fontSize", label: "SIZE", min: 24, max: 58, format: (v) => `${Math.round(v)}px` },
-    { key: "scaleX", label: "SCL·X", min: 0.72, max: 1.32, format: (v) => `${v.toFixed(2)}×` },
-    { key: "scaleY", label: "SCL·Y", min: 0.8, max: 1.35, format: (v) => `${v.toFixed(2)}×` },
-    { key: "skew", label: "SKEW", min: -16, max: 16, format: (v) => `${v.toFixed(1)}°` },
-    { key: "rotation", label: "TILT", min: -8, max: 8, format: (v) => `${v.toFixed(1)}°` },
-    { key: "stroke", label: "STRK", min: 0, max: 5, format: (v) => `${v.toFixed(1)}px` }
-  ];
 
   const JUDGE_HOLD_MS = 1200;
   const FLICKER_GRACE_MS = 350;
@@ -187,10 +172,9 @@ function initInstallation() {
         ],
         additionalProperties: false
       },
-      family: { type: "string", enum: ["", ...TYPE_FAMILY_POOL] },
-      reasoning: { type: "string" }
+      family: { type: "string", enum: ["", ...TYPE_FAMILY_POOL] }
     },
-    required: ["deltas", "family", "reasoning"],
+    required: ["deltas", "family"],
     additionalProperties: false
   };
 
@@ -198,19 +182,87 @@ function initInstallation() {
     return Math.round(window.innerHeight * 0.2);
   }
 
-  function makeInitialLineCursor() {
-    const leftMargin = Math.max(52, Math.round(window.innerWidth * 0.07));
+  function poemLeftMargin() {
+    return Math.min(52, Math.max(12, Math.round(window.innerWidth * 0.07)));
+  }
+
+  function poemLayoutMetrics() {
+    const height = window.innerHeight;
+    const lineHeight = Math.min(
+      MAX_POEM_LINE_HEIGHT,
+      Math.max(1, Math.floor(Math.min(
+        (height * 0.8 - 24) / 5,
+        (height - 40) / MAX_POEM_LINES
+      )))
+    );
+    const maxWordHeight =
+      TYPE_STATE_RANGES.fontSize[1] * TYPE_STATE_RANGES.scaleY[1] * 1.15;
+    return {
+      lineHeight,
+      fontScale: Math.min(1, Math.max(
+        0.001,
+        (lineHeight - POEM_WORD_PADDING - 1) / maxWordHeight
+      ))
+    };
+  }
+
+  function poemWordGap() {
+    return Math.max(8, Math.min(36, Math.round(window.innerWidth * 0.035)));
+  }
+
+  function makeInitialLineCursor(lineHeight = poemLayoutMetrics().lineHeight) {
     const topMargin = poemTopMargin();
     return {
-      x: leftMargin,
+      x: poemLeftMargin(),
       y: topMargin,
-      lineHeight: POEM_LINE_HEIGHT
+      lineHeight
     };
+  }
+
+  function updateParticipantPoemLayout(participant) {
+    const metrics = poemLayoutMetrics();
+    participant.poemLineHeight = metrics.lineHeight;
+    participant.poemFontScale = metrics.fontScale;
+    participant.lineCursor = makeInitialLineCursor(metrics.lineHeight);
+  }
+
+  function poemLineFontScale(words, participant, isOpening) {
+    if (!words.length) return 1;
+    const state = participant.currentTypeState;
+    const measureSize = Math.max(1, Math.round(
+      Math.min(TYPE_STATE_RANGES.fontSize[1], state.fontSize + 12) *
+      participant.poemFontScale
+    ));
+    const family = typefaceStacks[state.family] || typefaceStacks["Roboto Flex"];
+    poemMeasureContext.font = `${Math.round(state.weight)} ${measureSize}px ${family}`;
+    const textWidth = words.reduce((width, word) => {
+      const measured = poemMeasureContext.measureText(word).width;
+      const tracking = Math.max(0, state.tracking) * measureSize * word.length;
+      return width + measured + tracking;
+    }, 0);
+    const leftMargin = poemLeftMargin();
+    const availableWidth = window.innerWidth - leftMargin * 2;
+    const wordGap = poemWordGap();
+    const gapWidth = Math.max(0, words.length - 1) * wordGap;
+    const safetyFactor = isOpening ? 1.25 : 1.45;
+    const reservedWidth = textWidth * safetyFactor +
+      words.length * POEM_WORD_PADDING + gapWidth;
+    return Math.min(1, Math.max(0.001, (availableWidth - gapWidth) /
+      Math.max(1, reservedWidth - gapWidth)));
+  }
+
+  function lineStartForWord(participant, index) {
+    let lineStart = 0;
+    for (const start of participant.poemLineScales.keys()) {
+      if (start <= index && start > lineStart) lineStart = start;
+    }
+    return lineStart;
   }
 
   const participants = Array.from(document.querySelectorAll(".face-text")).map((element, index) => {
     const artworkContainer = element.querySelector(".font-artwork");
     const wordsContainer = element.querySelector(".sentence-words");
+    const metrics = poemLayoutMetrics();
     return {
       index,
       element,
@@ -230,13 +282,18 @@ function initInstallation() {
       wordGrab: undefined,
       remixCount: 0,
       writing: false,
-      completed: false,
       wordCount: 0,
+      poemEmotion: undefined,
+      poemEmotionIntensity: 0,
       wordItems: [],
       placedBoxes: [],
-      lineCursor: makeInitialLineCursor(),
+      lineCursor: makeInitialLineCursor(metrics.lineHeight),
+      poemLineHeight: metrics.lineHeight,
+      poemFontScale: metrics.fontScale,
       poemWords: [],
       poemWordCount: 0,
+      poemLineStarts: new Set(),
+      poemLineScales: new Map(),
       openingWordCount: 0,
       openingText: "",
       fallbackContinuation: "",
@@ -277,108 +334,11 @@ function initInstallation() {
   let lastVideoTime = -1;
   let lastFaceTrackingAt = 0;
   let modelsReady = false;
-  let isPaused = false;
   let isStarting = false;
   let isSessionFinished = false;
   let selectedModel;
   let ollamaReady = false;
   let lastCollisionTime = 0;
-  let finaleRenderToken = 0;
-
-  const infographicCells = new Map();
-  let lastInfographicState = null;
-
-  function initInfographic() {
-    if (!infographicAxesEl) return;
-    infographicAxesEl.replaceChildren();
-    for (const spec of INFOGRAPHIC_AXIS_SPECS) {
-      const cell = document.createElement("div");
-      cell.className = "axis-cell";
-      cell.dataset.axis = spec.key;
-
-      const header = document.createElement("div");
-      header.className = "axis-cell-top";
-
-      const label = document.createElement("span");
-      label.className = "axis-label";
-      label.textContent = spec.label;
-
-      const val = document.createElement("span");
-      val.className = "axis-val";
-      val.textContent = "—";
-
-      header.append(label, val);
-
-      const track = document.createElement("div");
-      track.className = "axis-track";
-
-      const fill = document.createElement("div");
-      fill.className = "axis-fill";
-      track.appendChild(fill);
-
-      cell.append(header, track);
-      infographicAxesEl.appendChild(cell);
-      infographicCells.set(spec.key, { cell, val, fill, spec });
-    }
-  }
-
-  function updateInfographic(participant) {
-    if (!infographicAxesEl || !participant) return;
-
-    const baseState = participant.wordGrab?.item?.typeState
-      ?? participant.wordItems[participant.wordItems.length - 1]?.typeState
-      ?? participant.currentTypeState
-      ?? makeNeutralTypeState();
-
-    const targetEl = participant.wordGrab?.item?.element
-      ?? participant.wordItems[participant.wordItems.length - 1]?.element
-      ?? null;
-
-    const state = liveTypeState(baseState, participant, targetEl);
-    const family = state.family || "Roboto Flex";
-
-    if (infoFamilyEl && infoFamilyEl.textContent !== family) {
-      infoFamilyEl.textContent = family;
-      infoFamilyEl.classList.remove("is-changed");
-      void infoFamilyEl.offsetWidth;
-      infoFamilyEl.classList.add("is-changed");
-    }
-
-    if (infoDriverEl) {
-      const drivers = [];
-      if (participant.hasFace) drivers.push(`${emotionName(participant.emotion)} (${Math.round(participant.intensity * 100)}%)`);
-      if (participant.wordGrab) drivers.push("Pinch Drag Velocity");
-      else if (participant.twoHandActive) drivers.push("Two-Hand Span");
-      else if (participant.hasHand) drivers.push(`Hand Open ${Math.round(participant.smoothedHandOpenness * 100)}%`);
-      infoDriverEl.textContent = drivers.length ? drivers.join(" · ") : "Step into frame";
-    }
-
-    if (infographicSpecimen) {
-      infographicSpecimen.style.fontFamily = typefaceStacks[family] || typefaceStacks["Roboto Flex"];
-      infographicSpecimen.style.fontWeight = String(Math.round(state.weight));
-      infographicSpecimen.style.fontStyle = state.slant < -2 ? "italic" : "normal";
-      infographicSpecimen.style.fontStretch = `${state.width}%`;
-      infographicSpecimen.style.letterSpacing = `${state.tracking}em`;
-      infographicSpecimen.style.webkitTextStroke = `${Math.min(2.5, state.stroke * 0.45)}px #ffffff`;
-      infographicSpecimen.style.fontVariationSettings = fontVariationString(state);
-      infographicSpecimen.style.transform = `skewX(${clamp(state.skew * 0.4, -12, 12)}deg) rotate(${clamp(state.rotation * 0.5, -8, 8)}deg) scale(${clamp(state.scaleX, 0.75, 1.25)}, ${clamp(state.scaleY, 0.8, 1.2)})`;
-    }
-
-    for (const [key, entry] of infographicCells.entries()) {
-      const raw = state[key];
-      if (!Number.isFinite(raw)) continue;
-      const pct = clamp(((raw - entry.spec.min) / (entry.spec.max - entry.spec.min)) * 100, 0, 100);
-      entry.fill.style.width = `${pct.toFixed(1)}%`;
-      entry.val.textContent = entry.spec.format(raw);
-
-      const prev = lastInfographicState?.[key];
-      const changed = prev !== undefined && Math.abs(raw - prev) > (entry.spec.max - entry.spec.min) * 0.015;
-      entry.cell.classList.toggle("is-active", changed);
-    }
-
-    lastInfographicState = { ...state };
-  }
-
   function showToast(message) {
     if (ludicToast) ludicToast.textContent = message;
   }
@@ -473,8 +433,8 @@ function initInstallation() {
       if (!lms || lms.length < 21) return;
 
       const isPinch = handHoldState[idx]?.isPinching;
-      const hue = participantAccentHue(hand.participant, idx);
-      const strokeColor = `hsl(${(hue + (isPinch ? 42 : 0)) % 360} 96% ${isPinch ? 78 : 68}% / ${isPinch ? 0.96 : 0.82})`;
+      const hue = 0;
+      const strokeColor = `hsl(${hue} 0% ${isPinch ? 88 : 68}% / ${isPinch ? 0.96 : 0.82})`;
 
       skeletonCtx.save();
       skeletonCtx.lineWidth = 2.5;
@@ -499,7 +459,7 @@ function initInstallation() {
 
         skeletonCtx.beginPath();
         skeletonCtx.arc(x, y, isTip ? 5 : 3.2, 0, Math.PI * 2);
-        skeletonCtx.fillStyle = isTip ? `hsl(${(hue + 36) % 360} 100% 84%)` : strokeColor;
+        skeletonCtx.fillStyle = isTip ? "hsl(0 0% 84%)" : strokeColor;
         skeletonCtx.fill();
       }
 
@@ -531,6 +491,8 @@ function initInstallation() {
       CONFUSED: browDown * 0.34 + browInnerUp * 0.38 + mouthPress * 0.18 + eyeSquint * 0.12,
       SURPRISED: eyeWide * 0.45 + jawOpen * 0.4 + browOuterUp * 0.25,
       ANGER: (browDown * 0.45 + eyeSquint * 0.2) * (0.4 + Math.min(1, (mouthPress + jawForward + noseSneer) * 1.4)),
+      FRUSTRATED: browDown * 0.42 + mouthPress * 0.34 + jawForward * 0.24,
+      IRRITATED: browDown * 0.28 + eyeSquint * 0.3 + noseSneer * 0.27 + mouthPress * 0.15,
       DISGUST: noseSneer * 0.65 + mouthUpperUp * 0.45 + eyeSquint * 0.15,
       FEAR: eyeWide * 0.45 + mouthStretch * 0.5 + browInnerUp * 0.3,
       SAD: mouthFrown * 0.6 + mouthLowerDown * 0.25 + browInnerUp * 0.35,
@@ -538,23 +500,25 @@ function initInstallation() {
     };
 
     const smoothed = {};
-    const alpha = 0.35;
+    const alpha = 0.55;
     for (const key of Object.keys(rawScores)) {
       const prev = previousScores[key] ?? 0;
       smoothed[key] = prev * (1 - alpha) + rawScores[key] * alpha;
     }
 
     const thresholds = {
-      HAPPY: 0.28,
-      VERY_HAPPY: 0.58,
-      CURIOSITY: 0.28,
-      CONFUSED: 0.25,
-      SURPRISED: 0.26,
-      ANGER: 0.24,
-      DISGUST: 0.24,
-      FEAR: 0.25,
-      SAD: 0.24,
-      FOCUS: 0.26
+      HAPPY: 0.24,
+      VERY_HAPPY: 0.5,
+      CURIOSITY: 0.24,
+      CONFUSED: 0.22,
+      SURPRISED: 0.23,
+      ANGER: 0.21,
+      FRUSTRATED: 0.26,
+      IRRITATED: 0.25,
+      DISGUST: 0.21,
+      FEAR: 0.22,
+      SAD: 0.21,
+      FOCUS: 0.23
     };
 
     let bestEmotion = "NEUTRAL";
@@ -619,9 +583,8 @@ function initInstallation() {
   function updateParticipantTypography(participant) {
     const label = participant.element.querySelector(".participant-label");
     if (label) {
-      const family = participant.currentTypeState?.family;
       const emo = emotionName(participant.emotion);
-      label.textContent = `P${participant.index + 1} · ${emo}${family ? ` · ${family}` : ""}`;
+      label.textContent = `P${participant.index + 1} · ${emo}`;
     }
   }
 
@@ -756,7 +719,6 @@ function initInstallation() {
       scale: 0.72,
       emotion: participant.emotion,
       intensity: participant.intensity,
-      poemText: participant.poemWords.slice(0, participant.poemWordCount).join(" "),
       labelPrefix: `P${participant.index + 1}`,
       isGrabbed: false,
       grabHandSlot: undefined
@@ -771,180 +733,9 @@ function initInstallation() {
     showToast(`Poem ${participant.index + 1} saved to the composition.`);
   }
 
-  function collectPoemEntriesForPreview() {
-    const entries = [];
-    for (const k of keepsakes) {
-      for (const item of k.wordItems ?? []) {
-        const text = item?.element?.textContent?.trim();
-        if (!text) continue;
-        entries.push({
-          w: text,
-          f: item.typeState?.family || "Roboto Flex",
-          wt: Math.round(item.typeState?.weight || 450),
-          sl: Math.round(item.typeState?.slant || 0),
-          sz: Math.round(item.typeState?.fontSize || 38)
-        });
-      }
-    }
-    for (const p of participants) {
-      for (const item of p.wordItems ?? []) {
-        const text = item?.element?.textContent?.trim();
-        if (!text) continue;
-        entries.push({
-          w: text,
-          f: item.typeState?.family || "Roboto Flex",
-          wt: Math.round(item.typeState?.weight || 450),
-          sl: Math.round(item.typeState?.slant || 0),
-          sz: Math.round(item.typeState?.fontSize || 38)
-        });
-      }
-    }
-    return entries;
-  }
-
-  function collectPoemText() {
-    const textFromItems = (items) => (items ?? [])
-      .map((item) => item?.element?.textContent?.trim())
-      .filter(Boolean)
-      .join(" ");
-    const savedPoems = keepsakes.map((keepsake) => textFromItems(keepsake.wordItems));
-    const activePoems = participants.map((participant) => textFromItems(participant.wordItems));
-    return [...savedPoems, ...activePoems].filter(Boolean).join("\n\n").trim();
-  }
-
-  function clearCanvasBuffer(canvas) {
-    if (!canvas) return;
-    const context = canvas.getContext("2d");
-    context?.clearRect(0, 0, canvas.width, canvas.height);
-    canvas.width = 0;
-    canvas.height = 0;
-    canvas.hidden = true;
-  }
-
-  function clearFinaleCanvasBuffers() {
-    finaleRenderToken += 1;
-    clearCanvasBuffer(poemQrCanvas);
-    clearCanvasBuffer(keepsakePreviewCanvas);
-    clearCanvasBuffer(skeletonCanvas);
-    if (qrStatus) qrStatus.textContent = "";
-  }
-
-  function drawKeepsakePreview(entries) {
-    if (!keepsakePreviewCanvas) return;
-    keepsakePreviewCanvas.hidden = true;
-    if (!entries.length) return;
-
-    const width = 1080;
-    const height = 1620;
-    keepsakePreviewCanvas.width = width;
-    keepsakePreviewCanvas.height = height;
-    const context = keepsakePreviewCanvas.getContext("2d");
-    if (!context) throw new Error("Could not create the local keepsake preview canvas");
-
-    const layoutWords = (scale) => {
-      let cursorX = 92;
-      let cursorY = 250;
-      let rowHeight = 0;
-      const placements = [];
-      for (const item of entries) {
-        const word = String(item.w || "");
-        if (!word) continue;
-        const family = typefaceStacks[item.f] || typefaceStacks["Roboto Flex"];
-        const weight = Math.round(item.wt || 500);
-        const italic = (item.sl || 0) < -2 ? "italic" : "normal";
-        const size = Math.max(16, Math.round((item.sz || 38) * 1.25 * scale));
-        const font = `${italic} ${weight} ${size}px ${family}`;
-        context.font = font;
-        const wordWidth = context.measureText(word).width;
-        if (cursorX > 92 && cursorX + wordWidth > 988) {
-          cursorX = 92;
-          cursorY += rowHeight + 20;
-          rowHeight = 0;
-        }
-        placements.push({ word, x: cursorX, y: cursorY, font });
-        cursorX += wordWidth + Math.round(size * 0.28);
-        rowHeight = Math.max(rowHeight, Math.round(size * 1.3));
-      }
-      return { placements, bottom: cursorY + rowHeight };
-    };
-
-    let scale = Math.min(1, Math.sqrt(120 / Math.max(120, entries.length)));
-    let layout = layoutWords(scale);
-    while (layout.bottom > 1460 && scale > 0.3) {
-      scale *= 0.9;
-      layout = layoutWords(scale);
-    }
-
-    const gradient = context.createLinearGradient(0, 0, width, height);
-    gradient.addColorStop(0, "#1b142c");
-    gradient.addColorStop(0.55, "#110d1b");
-    gradient.addColorStop(1, "#090710");
-    context.fillStyle = gradient;
-    context.fillRect(0, 0, width, height);
-    context.strokeStyle = "rgba(197, 180, 223, 0.42)";
-    context.lineWidth = 3;
-    context.strokeRect(48, 48, 984, 1524);
-    context.fillStyle = "#c5b4df";
-    context.font = "600 22px system-ui, sans-serif";
-    context.fillText("STILLFORM  ·  SHAPED IN PRESENCE", 92, 122);
-
-    for (const item of layout.placements) {
-      context.font = item.font;
-      context.fillStyle = "#ffffff";
-      context.shadowColor = "rgba(0, 0, 0, 0.45)";
-      context.shadowBlur = 12;
-      context.fillText(item.word, item.x, item.y);
-    }
-    context.shadowBlur = 0;
-    context.fillStyle = "rgba(245, 240, 232, 0.72)";
-    context.font = "400 20px Georgia, serif";
-    context.fillText(new Date().toLocaleDateString(undefined, {
-      year: "numeric", month: "long", day: "numeric"
-    }), 92, 1515);
-    keepsakePreviewCanvas.hidden = false;
-  }
-
-  async function renderPoemQr(renderToken) {
-    if (!poemQrCanvas || !qrStatus) return;
-    const poemText = collectPoemText().replace(/\b(?:https?:\/\/|www\.)\S+/gi, "").trim();
-    poemQrCanvas.hidden = true;
-    qrStatus.textContent = "";
-    if (!poemText) {
-      qrStatus.textContent = "No poem was generated in this session.";
-      return;
-    }
-
-    const date = new Date().toLocaleDateString(undefined, {
-      year: "numeric", month: "long", day: "numeric"
-    });
-    const payload = `STILLFORM (${date})\n\n${poemText}`;
-    try {
-      await QRCode.toCanvas(poemQrCanvas, payload, {
-        width: 220,
-        margin: 2,
-        errorCorrectionLevel: "L",
-        color: { dark: "#10100f", light: "#ffffff" }
-      });
-      if (renderToken !== finaleRenderToken) {
-        clearCanvasBuffer(poemQrCanvas);
-        return;
-      }
-      poemQrCanvas.hidden = false;
-      qrStatus.textContent = "Use your phone camera to scan offline—even in airplane mode—and read or copy your poem.";
-    } catch (error) {
-      if (renderToken !== finaleRenderToken) {
-        clearCanvasBuffer(poemQrCanvas);
-        return;
-      }
-      console.error("Could not create the poem QR code:", error);
-      qrStatus.textContent = "The poem is ready, but its QR code could not be created.";
-    }
-  }
-
   function finishInteraction() {
     if (isSessionFinished) return;
     isSessionFinished = true;
-    isPaused = true;
 
     for (const p of participants) {
       if (p.timer) clearTimeout(p.timer);
@@ -959,22 +750,13 @@ function initInstallation() {
     }
 
     stage.classList.add("is-finished");
-    if (finaleOverlay) finaleOverlay.hidden = false;
-    const renderToken = ++finaleRenderToken;
-    try {
-      drawKeepsakePreview(collectPoemEntriesForPreview());
-    } catch (error) {
-      console.error("Could not render the local keepsake preview:", error);
-    }
-    void renderPoemQr(renderToken);
-    showToast("The poem is complete.");
+    showToast("Press Space to begin again.");
     updateControls();
   }
 
   function restartInteraction() {
     isSessionFinished = false;
     stage.classList.remove("is-finished");
-    if (finaleOverlay) finaleOverlay.hidden = true;
     doubleThumbStartTime = 0;
     doubleThumbTriggered = false;
     clearAll();
@@ -988,10 +770,14 @@ function initInstallation() {
     participant.timer = undefined;
     participant.contentElement.replaceChildren();
     participant.wordCount = 0;
+    participant.poemEmotion = undefined;
+    participant.poemEmotionIntensity = 0;
     participant.wordItems = [];
     participant.placedBoxes = [];
     participant.wordGrab = undefined;
     participant.poemWords = [];
+    participant.poemLineStarts.clear();
+    participant.poemLineScales.clear();
     participant.currentTypeState = undefined;
     participant.refinementStep = 0;
     participant.openingWordCount = 0;
@@ -1007,12 +793,11 @@ function initInstallation() {
     participant.blockOffset = { x: 0, y: 0 };
     participant.element.style.setProperty("--block-x", "0px");
     participant.element.style.setProperty("--block-y", "0px");
-    participant.element.style.setProperty("--accent-hue", "278");
+    participant.element.style.setProperty("--accent-hue", "0");
     participant.poemWordCount = 0;
-    participant.lineCursor = makeInitialLineCursor();
+    updateParticipantPoemLayout(participant);
     participant.poemStarted = false;
     participant.writing = false;
-    participant.completed = false;
     participant.error = undefined;
     if (hideElement) {
       participant.element.hidden = !participant.hasFace;
@@ -1027,20 +812,11 @@ function initInstallation() {
     const canStart = participants.some((participant) =>
       participant.hasFace && !participant.poemStarted
     );
-    const startDisabled = !modelsReady || !canStart || isPaused || isStarting || isSessionFinished;
-    if (writeButton) writeButton.disabled = startDisabled;
+    const startDisabled = !modelsReady || !canStart || isStarting || isSessionFinished;
     if (openingStartButton) openingStartButton.disabled = startDisabled;
-    if (pauseButton) {
-      pauseButton.disabled = countActiveWriters() === 0 || isSessionFinished;
-      pauseButton.textContent = isPaused ? "Resume" : "Pause";
-    }
   }
 
   function updateStatus(message, ready = false) {
-    if (!llmStatus) return;
-    llmStatus.textContent = message;
-    llmStatus.classList.toggle("is-ready", ready);
-    llmStatus.classList.toggle("is-error", !ready);
     if (!ready && !isSessionFinished) {
       showToast(message);
     }
@@ -1070,36 +846,21 @@ function initInstallation() {
   function updateSessionStatus() {
     if (isSessionFinished) return;
     const active = countActiveWriters();
-    if (isPaused && active) {
-      updateStatus("Paused", true);
-      showToast("Paused");
-      return;
-    }
     if (active) {
       updateStatus(`Writing a poem (${active} active)`, true);
       showToast("The poem is arriving one word at a time.");
       return;
     }
 
-    const completed = participants.filter((participant) => participant.completed).length;
     const failed = participants.find((participant) => participant.error);
     if (failed) {
       updateStatus(`P${failed.index + 1}: ${failed.error}`);
       return;
     }
-    if (completed) {
-      updateStatus("Poem complete · pinch words to sculpt or 👍 to save", true);
-      showToast("Poem complete · pinch words to sculpt or 👍 to save.");
-    }
   }
 
   async function checkOllama() {
-    const model = modelInput ? modelInput.value.trim() : "";
-    if (!model) {
-      selectedModel = undefined;
-      updateStatus("Enter a local model name in Studio.");
-      return false;
-    }
+    const model = defaultModel;
 
     try {
       const response = await fetch("/api/ollama/api/tags");
@@ -1181,83 +942,186 @@ function initInstallation() {
   function fallbackPoemForParticipant(participant) {
     const poems = {
       HAPPY: {
-        opening: ["Your laughter loosens rain from the awning.", "A red kite tugs the afternoon awake."],
-        continuation: ["You follow its bright argument down the block,", "until every window catches a little gold."]
+        opening: [
+          "Peaches shine in the market light.",
+          "Your grin sends three sparrows upward.",
+          "A paper kite tugs at its blue string."
+        ],
+        continuation: [
+          "It loops above the open stalls,",
+          "and every bright awning answers."
+        ]
       },
       VERY_HAPPY: {
-        opening: ["A paper lantern swings above the doorway.", "Your bright hello sends its shadow dancing."],
-        continuation: ["By evening, the whole street is keeping time,", "with light moving gently from pane to pane."]
+        opening: [
+          "An apartment door opens onto the stair.",
+          "Your greeting shakes dust from the railing.",
+          "Someone upstairs answers with a tune."
+        ],
+        continuation: [
+          "The notes travel from landing to landing,",
+          "until the whole building keeps time."
+        ]
       },
       CURIOSITY: {
-        opening: ["A brass key glints beside the garden gate.", "You turn it once; somewhere, water answers."],
-        continuation: ["Following that small sound past the roses,", "you find the well reflecting a wider sky."]
+        opening: [
+          "An unmarked key waits beneath the bench.",
+          "You turn it; pipes murmur underfoot.",
+          "A brick wall parts at a garden gate."
+        ],
+        continuation: [
+          "Beyond it, a well holds the night sky,",
+          "and your question has somewhere to stand."
+        ]
       },
       SURPRISED: {
-        opening: ["A window bursts open in the passing train.", "Fields rush in, green as an unexpected thought."],
-        continuation: ["You keep that color after the doors close,", "a small country traveling under your ribs."]
+        opening: [
+          "The train stops where no platform is marked.",
+          "A field presses close against the glass.",
+          "At its edge, one gate stands open."
+        ],
+        continuation: [
+          "You step through and hear no whistle,",
+          "only the path continuing where the tracks end."
+        ]
       },
       ANGER: {
-        opening: ["The kettle strikes its note against the morning.", "You set both hands flat upon the table."],
-        continuation: ["Steam lifts; the hard bright sound grows distant,", "and leaves one clear breath for what comes next."]
+        opening: [
+          "A red notice blocks the doorway.",
+          "Your teeth set against the brass.",
+          "The hinge holds its breath in iron."
+        ],
+        continuation: [
+          "You trace the rule that shut it fast,",
+          "and write a way through in chalk."
+        ]
+      },
+      FRUSTRATED: {
+        opening: [
+          "The red light holds the crossing.",
+          "Your heel taps sparks from the curb.",
+          "A bus exhales against the glass."
+        ],
+        continuation: [
+          "You step back from the stalled signal,",
+          "and choose the street that moves."
+        ]
+      },
+      IRRITATED: {
+        opening: [
+          "One fly circles the ripe pear.",
+          "The clock repeats its blunt small click.",
+          "Your jaw answers with a harder beat."
+        ],
+        continuation: [
+          "You lift the window against the noise,",
+          "and let the whole bright racket out."
+        ]
       },
       DISGUST: {
-        opening: ["You draw the curtain from the crowded street.", "A clean square of sunlight finds the floor."],
-        continuation: ["There, the dust turns slowly into weather,", "and the room becomes your own again."]
+        opening: [
+          "Rainwater gathers in the alley drain.",
+          "You lift the window above the bins.",
+          "An ash-gray moth lands on the sill."
+        ],
+        continuation: [
+          "It folds its wings against the draft,",
+          "and the room becomes livable by inches."
+        ]
       },
       FEAR: {
-        opening: ["One porch light keeps watch through the rain.", "You count the steps from gate to doorway."],
-        continuation: ["At the last, a warm hand turns the latch,", "and the storm stays only on the glass."]
+        opening: [
+          "The porch bulb ticks in the cold.",
+          "You count each step from gate to door.",
+          "A shadow reaches the landing before you."
+        ],
+        continuation: [
+          "Your hand finds the latch from the inside,",
+          "and the night stays outside, unnamed."
+        ]
       },
       SAD: {
-        opening: ["At dusk, you set a cup beside the pane.", "Rain draws narrow roads down the glass."],
-        continuation: ["Across the street, one window answers,", "and the dark becomes a place to rest."]
+        opening: [
+          "At dusk, a cup waits beside the glass.",
+          "Rain stitches the street into narrow lanes.",
+          "Across the way, an empty chair faces in."
+        ],
+        continuation: [
+          "A lamp comes on behind it,",
+          "and the distance loses one dark window."
+        ]
       },
       CONFUSED: {
-        opening: ["Your map opens to a town without a name.", "The river bends where the ink runs thin."],
-        continuation: ["You follow its silver line past the station,", "and find the road by walking it."]
+        opening: [
+          "Your folded map opens at the wrong town.",
+          "A river crosses the page in pencil.",
+          "The station clock points between two hours."
+        ],
+        continuation: [
+          "You follow the water past the last printed road,",
+          "and arrive before you know what you were seeking."
+        ]
       },
       FOCUS: {
-        opening: ["A needle finds the seam beneath your thumb.", "The loose cloth gathers into a single line."],
-        continuation: ["One measured stitch follows another,", "until the torn edge holds its shape."]
+        opening: [
+          "Needle, thread, and torn sleeve wait.",
+          "You draw the seam together by hand.",
+          "Each small pull restores the cloth's edge."
+        ],
+        continuation: [
+          "At the cuff, the loose thread comes to rest,",
+          "and the repaired shape holds your wrist."
+        ]
       },
       NEUTRAL: {
-        opening: ["A blue button rests beside the window.", "Outside, the bus sighs against the curb."],
-        continuation: ["You pocket the ordinary hour,", "and carry its small warmth down the block."]
+        opening: [
+          "The elevator stops between two floors.",
+          "A paper notice curls at one corner.",
+          "Somewhere above, a glass is set down."
+        ],
+        continuation: [
+          "The cables hum, then carry you onward,",
+          "while the small room keeps its silence."
+        ]
       }
     };
-    const poem = poems[participant.emotion] ?? poems.NEUTRAL;
+    const emotion = participant.poemEmotion ?? participant.emotion;
+    const poem = poems[emotion] ?? poems.NEUTRAL;
     return {
       opening: poem.opening.join("\n"),
       continuation: poem.continuation.join("\n"),
-      family: EMOTION_FAMILY_POOLS[participant.emotion]?.[0] ?? "Roboto Flex"
+      family: EMOTION_FAMILY_POOLS[emotion]?.[0] ?? "Roboto Flex"
     };
   }
 
   function fallbackContinuationForParticipant(participant) {
     const continuations = {
-      HAPPY: ["You carry its small brightness into evening,", "where every window gives it back in gold."],
-      VERY_HAPPY: ["You carry that bright beginning down the street,", "until the whole dusk seems to answer."],
-      CURIOSITY: ["You follow the image past the turning path,", "and find its question opening into sky."],
-      SURPRISED: ["You keep that sudden color as you travel,", "a small wonder changing with the light."],
-      ANGER: ["The hard note fades against the morning glass,", "leaving one clear breath for what comes next."],
-      DISGUST: ["You leave the crowded noise beyond the doorway,", "and let the quieter room become your own."],
-      FEAR: ["You carry that small light through the doorway,", "until the storm is only rain on glass."],
-      SAD: ["The image follows softly into evening,", "and leaves a little room beside the ache."],
-      CONFUSED: ["You follow its line beyond the crossing,", "and find the road by walking it."],
-      FOCUS: ["You follow that careful line to its ending,", "and see the whole shape come clear."],
-      NEUTRAL: ["The small scene travels with you,", "and opens into a road you can keep."]
+      HAPPY: ["It finds another door left open,", "and the day grows wider as you pass."],
+      VERY_HAPPY: ["Someone answers from the far side,", "and the small beginning becomes shared."],
+      CURIOSITY: ["You follow the question past its first shape,", "until the answer opens into a place."],
+      SURPRISED: ["The scene keeps changing after the first glance,", "and leaves one new way forward."],
+      ANGER: ["The held breath leaves the room slowly,", "making space for the next deliberate act."],
+      FRUSTRATED: ["You step clear of the jammed-up doorway,", "and find a passage made by your own hands."],
+      IRRITATED: ["You turn the clock face to the wall,", "and hear the room return to itself."],
+      DISGUST: ["You make room for a clearer patch of air,", "and let the rest fall out of view."],
+      FEAR: ["You take one step beyond the line you drew,", "and the dark becomes a place with edges."],
+      SAD: ["The moment stays, but no longer closes in,", "leaving room for what still lives nearby."],
+      CONFUSED: ["You take the next turn without a legend,", "and the path begins to answer back."],
+      FOCUS: ["The last loose end falls into place,", "and the shape can bear its own weight."],
+      NEUTRAL: ["The quiet travels with you a little way,", "then opens onto something not yet named."]
     };
-    return continuations[participant.emotion] ?? continuations.NEUTRAL;
+    const emotion = participant.poemEmotion ?? participant.emotion;
+    return continuations[emotion] ?? continuations.NEUTRAL;
   }
 
   const REFERENCE_CRAFT_NOTES = {
-    "Pale Fire": "recursive or cosmic scale around a private human moment",
-    "Wild Geese": "self-compassion and belonging in the living world",
-    "Invictus": "quiet endurance under pressure",
-    "Where the Mind Is Without Fear": "an expansive movement toward freedom",
-    "The Old Stoic": "an inward search for independence",
-    "Two-Headed Calf": "tender attention to a brief, vulnerable life",
-    "Do Not Go Gentle into That Good Night": "love and resistance in the face of loss"
+    "Pale Fire": "private grief widening into cosmic scale and recursive uncertainty",
+    "Wild Geese": "release from self-punishment and belonging in a generous living world",
+    "Invictus": "endurance and self-command amid suffering",
+    "Where the Mind Is Without Fear": "freedom from fear, inherited barriers, and dead habit",
+    "The Old Stoic": "inner liberty and courage to endure loss or constraint",
+    "Two-Headed Calf": "tenderness toward vulnerable brief life and its unexpected beauty",
+    "Do Not Go Gentle into That Good Night": "love resisting loss through fierce presence"
   };
 
   const POEM_STOP_WORDS = new Set([
@@ -1294,17 +1158,27 @@ function initInstallation() {
   function repeatsOpeningPhrasing(lines, opening) {
     const openingTokens = poemContentTokens(opening);
     const continuationTokens = poemContentTokens(lines.join(" "));
+    const openingLines = opening.split(/\r?\n/).map(poemContentTokens);
+    if (lines.some((line) => {
+      const lineTokens = poemContentTokens(line);
+      return lineTokens.length >= 3 && openingLines.some((openingLine) =>
+        openingLine.length === lineTokens.length &&
+        openingLine.every((token, index) => token === lineTokens[index])
+      );
+    })) return true;
+
     const openingPhrases = new Set();
-    for (let index = 0; index <= openingTokens.length - 4; index++) {
-      openingPhrases.add(openingTokens.slice(index, index + 4).join(" "));
+    for (let index = 0; index <= openingTokens.length - 6; index++) {
+      openingPhrases.add(openingTokens.slice(index, index + 6).join(" "));
     }
-    for (let index = 0; index <= continuationTokens.length - 4; index++) {
-      if (openingPhrases.has(continuationTokens.slice(index, index + 4).join(" "))) return true;
+    for (let index = 0; index <= continuationTokens.length - 6; index++) {
+      if (openingPhrases.has(continuationTokens.slice(index, index + 6).join(" "))) return true;
     }
 
     const openingWords = new Set(openingTokens);
     const sharedWords = new Set(continuationTokens.filter((token) => openingWords.has(token)));
-    return sharedWords.size >= 4 && sharedWords.size / Math.max(1, new Set(continuationTokens).size) >= 0.6;
+    return sharedWords.size >= 6 &&
+      sharedWords.size / Math.max(1, new Set(continuationTokens).size) >= 0.7;
   }
 
   function poemReferenceNotes() {
@@ -1316,86 +1190,98 @@ function initInstallation() {
     }));
   }
 
-  function poemLinesFromResponse(rawResponse) {
+  function poemLinesFromResponse(rawResponse, half) {
+    const isOpening = half === "opening";
+    const minLineCount = isOpening ? 3 : 2;
+    const maxLineCount = 3;
     const text = rawResponse
       .replace(/^```(?:\w+)?\s*/i, "")
       .replace(/\s*```$/, "")
       .trim();
     let lines = text.split(/\r?\n/)
-      .map((line) => line.replace(/^(?:[-*]\s+|\d+[.)]\s+)/, "").trim())
+      .map((line) => line.replace(/^(?:[-*]\s+|(?:line\s*)?\d+[.):]\s+)/i, "").trim())
       .filter((line) => line && !/^(?:opening|continuation|poem|first half|second half)\s*:?\s*$/i.test(line));
 
     if (lines.length === 1) {
       const sentences = lines[0].split(/(?<=[.!?])\s+/).filter(Boolean);
-      if (sentences.length > 1) {
-        const midpoint = Math.ceil(sentences.length / 2);
-        lines = [sentences.slice(0, midpoint).join(" "), sentences.slice(midpoint).join(" ")];
-      } else {
-        const words = lines[0].split(/\s+/);
-        const midpoint = Math.ceil(words.length / 2);
-        lines = [words.slice(0, midpoint).join(" "), words.slice(midpoint).join(" ")];
-      }
-    } else if (lines.length > 2) {
-      const midpoint = Math.ceil(lines.length / 2);
-      lines = [lines.slice(0, midpoint).join(" "), lines.slice(midpoint).join(" ")];
+      if (sentences.length > 1) lines = sentences;
     }
 
-    if (lines.length !== 2 || lines.some((line) => !line || line.length > 140)) {
-      throw new Error("Poem half did not contain two concise lines");
+    if (lines.length > maxLineCount) {
+      lines = [...lines.slice(0, maxLineCount - 1), lines.slice(maxLineCount - 1).join(" ")];
+    }
+
+    if (lines.length < minLineCount || lines.length > maxLineCount ||
+        lines.some((line) =>
+          !line ||
+          line.length > 140 ||
+          poemWordsFrom(line).length > MAX_POEM_WORDS_PER_LINE
+        )) {
+      throw new Error(`Poem ${half} did not contain ${isOpening ? "three" : "two or three"} concise lines`);
     }
     return lines;
   }
 
   async function requestPoemHalf(participant, half, opening, signal) {
     const isOpening = half === "opening";
+    const poemEmotion = participant.poemEmotion ?? participant.emotion;
+    const poemEmotionIntensity = participant.poemEmotionIntensity ?? participant.intensity;
     const prompt = [
       isOpening
-        ? "Write the opening two lines of an original poem for the person in front of the camera."
-        : "Continue and complete the same poem by writing exactly two entirely new lines.",
+        ? "Write exactly three original opening lines for the person in front of the camera."
+        : "Continue the same poem with exactly two or three entirely new lines.",
       isOpening
-        ? "Establish a vivid, concrete image or action and leave a clear thread for the continuation."
+        ? "Make line one establish a vivid, concrete scene; let line two complicate or deepen it; let line three leave a clear image, action, or question for the continuation."
         : `Continue from the exact moment after this opening: ${JSON.stringify(opening)}.`,
       isOpening
-        ? "The continuation must be able to develop this image and bring the poem to an earned resolution."
-        : "Treat the opening as already printed. Do not repeat, summarize, or paraphrase its lines or actions. Advance the image with a new detail or consequence, then resolve or transform it in the final line.",
+        ? "Leave a live thread that can be developed and resolved, not a finished conclusion; seed an image or word that could return changed."
+        : "Treat the three opening lines as already printed. Let one key word or brief image echo as a refrain if it helps, then change its meaning. Do not repeat a whole line or paraphrase its actions; advance the scene with a new detail or consequence and a surprising, concrete emotional turn.",
+      "Take formal risks when they feel earned: use incantatory repetition, anaphora, or a recurring visual symbol; let an image gather meaning instead of explaining it.",
+      "Give the whole poem a distinct human observation and a quiet surprise. Prefer precise sensory detail, particular objects, and meaningful actions over generic inspiration or abstract moralizing.",
+      `The emotional direction is ${emotionName(poemEmotion).toLowerCase()} at intensity ${poemEmotionIntensity.toFixed(2)}: ${EMOTION_POEM_GUIDANCE[poemEmotion] ?? EMOTION_POEM_GUIDANCE.NEUTRAL}`,
+      "Keep every image and the ending congruent with that direction. Before returning, remove obvious opposites (such as mourning imagery in a joyful poem or forced cheer in a sorrowful one). This guidance takes priority over any reference poem's mood.",
       "Use the reference works only for broad themes or structure. Do not imitate an author's voice, quote, paraphrase, or reuse distinctive wording or imagery.",
-      "Use entirely fresh, concrete language. Return only two short poetic lines, separated by a newline; no title, labels, explanation, or markdown.",
+      `The complete poem will have five or six lines total: three opening lines followed by two or three continuation lines. For this request, return only ${isOpening ? "the three opening lines" : "the two or three continuation lines"}. Keep each line concise enough for one screen row (usually three to seven words); return one poetic line per newline with no title, labels, explanation, or markdown.`,
       `Reference works and broad craft notes: ${JSON.stringify(poemReferenceNotes())}.`,
-      `Locally tracked expression: ${emotionName(participant.emotion).toLowerCase()} (intensity ${participant.intensity.toFixed(2)}).`,
+      `Expression observed when this poem began: ${emotionName(poemEmotion).toLowerCase()} (intensity ${poemEmotionIntensity.toFixed(2)}).`,
       `Rolling facial and hand cues: ${JSON.stringify(cueSummary(participant))}.`
     ].join(" ");
 
+    let validationFailure = "";
     for (let attempt = 0; attempt < (isOpening ? 1 : 2); attempt++) {
       const attemptPrompt = attempt === 0
         ? prompt
-        : `${prompt} The previous attempt repeated the opening; write a genuinely new continuation that moves the scene forward without reusing its wording or events.`;
+        : `${prompt} The previous draft was rejected because ${validationFailure}. Write a fresh version that follows every constraint; a brief motif may return with changed meaning, but do not copy any full line or extended phrase.`;
       const response = await fetch("/api/ollama/api/generate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         signal,
         body: JSON.stringify({
-          model: selectedModel ?? modelInput.value.trim(),
+          model: selectedModel ?? defaultModel,
           prompt: attemptPrompt,
           stream: false,
           keep_alive: "2m",
-          options: { num_predict: isOpening ? 72 : 88, num_ctx: 1024, num_thread: 2, temperature: 0.72 }
+          options: { num_predict: isOpening ? 72 : 88, num_ctx: 1024, num_thread: 2, temperature: 0.82 }
         })
       });
       if (!response.ok) throw new Error(`Ollama returned ${response.status}`);
       const data = await response.json();
-      if (typeof data.response !== "string") {
-        throw new Error("Poem half response did not contain text");
+      try {
+        if (typeof data.response !== "string") {
+          throw new Error("the response did not contain poem text");
+        }
+        const lines = poemLinesFromResponse(data.response, half);
+        if (referencePhraseOverlap(lines)) {
+          throw new Error("it reused a phrase from a reference poem");
+        }
+        if (!isOpening && repeatsOpeningPhrasing(lines, opening)) {
+          throw new Error("it repeated too much wording from the opening");
+        }
+        return lines;
+      } catch (error) {
+        if (isOpening || attempt > 0) throw error;
+        validationFailure = error instanceof Error ? error.message : "it did not meet the poem constraints";
       }
-
-      const lines = poemLinesFromResponse(data.response);
-      if (referencePhraseOverlap(lines)) {
-        throw new Error("Poem half reused a phrase from a reference poem");
-      }
-      if (!isOpening && repeatsOpeningPhrasing(lines, opening)) {
-        if (attempt === 0) continue;
-        throw new Error("Poem continuation repeated phrasing from its opening");
-      }
-      return lines;
     }
     throw new Error("Poem continuation could not be separated from its opening");
   }
@@ -1435,12 +1321,6 @@ function initInstallation() {
     }
     for (const field of fields) summary[field] /= participant.cueHistory.length;
     return summary;
-  }
-
-  function participantAccentHue(participant, slot = 0) {
-    const baseHue = slot === 0 ? 278 : 192;
-    const cues = participant ? cueSummary(participant) : undefined;
-    return ((baseHue + (cues?.valence ?? 0.5) * 28 + (cues?.curiosity ?? 0.4) * 46) % 360 + 360) % 360;
   }
 
   function recordCueSample(participant, categories, center, hands) {
@@ -1496,7 +1376,7 @@ function initInstallation() {
       `Detected expression: ${emotionName(participant.emotion).toLowerCase()} (intensity ${participant.intensity.toFixed(2)}).`,
       `Rolling average facial and hand cues: ${JSON.stringify(cueSummary(participant))}.`,
       `Step ${participant.refinementStep + 1} of ${Math.max(1, participant.poemWordCount)}.`,
-      "Return signed numeric deltas for every required key, a fresh family choice from the pool, and one short poetic sentence explaining the typographic choice.",
+      "Return signed numeric deltas for every required key and a fresh family choice from the pool.",
       "Axis ranges: weight 100–1000, width 25–151, slant -15–0, soft 0–100, wonk/casual/mono 0–1, grade -200–150, optical size 8–144, tracking -0.08–0.35em, size 24–58px, scaleX 0.72–1.32, scaleY 0.8–1.35, skew -16–16deg, rotation -8–8deg, stroke 0–5px.",
       `Allowed families: ${TYPE_FAMILY_POOL.join(", ")}.`
     ].join(" ");
@@ -1515,17 +1395,13 @@ function initInstallation() {
       if (parsed.family !== "" && !TYPE_FAMILY_POOL.includes(parsed.family)) {
         throw new Error("Unknown type family");
       }
-      if (typeof parsed.reasoning !== "string" || !parsed.reasoning.trim()) {
-        throw new Error("Missing typographic reasoning");
-      }
       const deltas = Object.fromEntries(keys.map((key) => [
         key,
         clamp(parsed.deltas[key], -TYPE_DELTA_LIMITS[key], TYPE_DELTA_LIMITS[key])
       ]));
       return {
         deltas,
-        family: parsed.family,
-        reasoning: parsed.reasoning.trim().replace(/\s+/g, " ").slice(0, 180)
+        family: parsed.family
       };
     } catch (error) {
       throw new Error(`Invalid typography JSON: ${error.message}`);
@@ -1569,8 +1445,7 @@ function initInstallation() {
         rotation: direction * (2 + cues.handPresence * 3),
         stroke: cues.tension > 0.52 ? 2.2 : -1.0
       },
-      family: nextFamily,
-      reasoning: `${nextFamily} answers the ${emotionName(participant.emotion).toLowerCase()} shift, reshaping weight, proportion, and rhythm.`
+      family: nextFamily
     };
   }
 
@@ -1581,7 +1456,7 @@ function initInstallation() {
       headers: { "Content-Type": "application/json" },
       signal,
       body: JSON.stringify({
-        model: selectedModel ?? modelInput.value.trim(),
+        model: selectedModel ?? defaultModel,
         prompt: makeTypeRefinementPrompt(participant),
         format: typeRefinementSchema,
         stream: false,
@@ -1614,7 +1489,7 @@ function initInstallation() {
       state.width = clamp(state.width + 26 * inten, ...TYPE_STATE_RANGES.width);
       state.opsz = clamp(state.opsz + 48 * inten, ...TYPE_STATE_RANGES.opsz);
       state.scaleY = clamp(state.scaleY + 0.14 * inten, ...TYPE_STATE_RANGES.scaleY);
-    } else if (["ANGER", "DISGUST"].includes(emo)) {
+    } else if (["ANGER", "FRUSTRATED", "IRRITATED", "DISGUST"].includes(emo)) {
       state.weight = clamp(state.weight + 280 * inten, ...TYPE_STATE_RANGES.weight);
       state.grade = clamp(state.grade + 110 * inten, ...TYPE_STATE_RANGES.grade);
       state.stroke = clamp(state.stroke + 2.0 * inten, ...TYPE_STATE_RANGES.stroke);
@@ -1686,7 +1561,9 @@ function initInstallation() {
     element.style.fontStyle = state.slant < -3 ? "italic" : "normal";
     element.style.textTransform = isEnergetic && state.weight > 680 ? "uppercase" : "none";
     element.style.fontWeight = String(Math.round(state.weight));
-    element.style.fontSize = `${state.fontSize}px`;
+    const poemLineStart = Number(element.dataset.poemLineStart || 0);
+    const lineScale = participant?.poemLineScales.get(poemLineStart) ?? 1;
+    element.style.fontSize = `${state.fontSize * (participant?.poemFontScale ?? 1) * lineScale}px`;
     element.style.fontStretch = `${state.width}%`;
     element.style.letterSpacing = `${state.tracking}em`;
     element.style.webkitTextStroke = `${state.stroke}px #ffffff`;
@@ -1707,7 +1584,7 @@ function initInstallation() {
     for (const item of participant.wordItems) {
       if (item?.element) stylePoemWord(item, participant);
     }
-    participant.element.style.setProperty("--accent-hue", String(participantAccentHue(participant)));
+    participant.element.style.setProperty("--accent-hue", "0");
   }
 
   function blendTypeStates(left, right, amount = 0.5) {
@@ -1774,7 +1651,6 @@ function initInstallation() {
       item.element.classList.add("is-merged");
     }
 
-    if (typeReasoning) typeReasoning.textContent = `Two words fuse into ${hybrid.family}, carrying both voices at once.`;
     return true;
   }
 
@@ -1838,7 +1714,6 @@ function initInstallation() {
 
     participant.refinementStep += 1;
     updateParticipantTypography(participant);
-    if (typeReasoning) typeReasoning.textContent = refinement.reasoning;
   }
 
   function boxesIntersect(a, b, margin = 26) {
@@ -1850,17 +1725,17 @@ function initInstallation() {
     );
   }
 
-  function findNonOverlappingSlot(participant, reservedWidth, reservedHeight, isOpeningHalf = false) {
-    const leftMargin = Math.max(52, Math.round(window.innerWidth * 0.07));
+  function findNonOverlappingSlot(participant, reservedWidth, reservedHeight) {
+    const leftMargin = poemLeftMargin();
     const rightLimit = window.innerWidth - leftMargin;
     const topMargin = poemTopMargin();
-    const bottomLimit = window.innerHeight - (isOpeningHalf ? 0 : 110);
-    const wordGap = 36;
+    const bottomLimit = window.innerHeight - 24;
+    const wordGap = poemWordGap();
 
     const cursor = participant.lineCursor;
     let candidateX = cursor.x;
     let candidateY = cursor.y;
-    const currentLineHeight = POEM_LINE_HEIGHT;
+    const currentLineHeight = participant.poemLineHeight;
 
     for (let attempt = 0; attempt < 160; attempt++) {
       if (candidateX > leftMargin && candidateX + reservedWidth > rightLimit) {
@@ -1875,7 +1750,7 @@ function initInstallation() {
         bottom: candidateY + reservedHeight
       };
 
-      const collides = participant.placedBoxes.some((box) => boxesIntersect(candidateBox, box, 24));
+      const collides = participant.placedBoxes.some((box) => boxesIntersect(candidateBox, box, 0));
       if (!collides && candidateY + reservedHeight <= bottomLimit) {
         participant.placedBoxes.push(candidateBox);
         cursor.x = candidateX + reservedWidth + wordGap;
@@ -1907,18 +1782,29 @@ function initInstallation() {
     return { x: fallbackBox.left, y: fallbackBox.top };
   }
 
+  function preparePoemLine(participant, index) {
+    if (!participant.poemLineStarts.has(index)) return;
+    participant.lineCursor.x = poemLeftMargin();
+    participant.lineCursor.y += participant.poemLineHeight;
+  }
+
   function revealPoemWord(participant, index, isOpeningHalf = false) {
     const element = document.createElement("span");
-    element.className = `typed-word${isOpeningHalf ? " is-opening-half" : ""}`;
+    element.className = `typed-word${isOpeningHalf ? " is-opening-word" : ""}`;
     element.textContent = participant.poemWords[index];
     element.setAttribute("aria-label", participant.poemWords[index]);
+    const lineStart = lineStartForWord(participant, index);
+    const lineScale = participant.poemLineScales.get(lineStart) ?? 1;
+    element.dataset.poemLineStart = String(lineStart);
     element.dataset.dragX = "0";
     element.dataset.dragY = "0";
     element.dataset.wordId = `word-${++nextWordId}`;
-    element.dataset.baseRotation = index === 0 ? "0" : (Math.random() * 3 - 1.5).toFixed(2);
+    element.dataset.baseRotation = isOpeningHalf || index === 0
+      ? "0"
+      : (Math.random() * 3 - 1.5).toFixed(2);
 
     const typeState = { ...participant.currentTypeState };
-    if (index > 0) {
+    if (index > 0 && !isOpeningHalf) {
       typeState.family = pickDiverseFamily(participant);
       typeState.weight = clamp(typeState.weight + (Math.random() - 0.5) * 160, ...TYPE_STATE_RANGES.weight);
       typeState.width = clamp(typeState.width + (Math.random() - 0.5) * 20, ...TYPE_STATE_RANGES.width);
@@ -1930,66 +1816,73 @@ function initInstallation() {
 
     if (isOpeningHalf) {
       element.dataset.fixedFontFamily = typeState.family;
-      element.style.lineHeight = `${POEM_LINE_HEIGHT}px`;
     }
     const item = { id: element.dataset.wordId, element, typeState };
     participant.wordItems[index] = item;
     stylePoemWord(item, participant);
 
-    // Measure unscaled word off-screen, then reserve worst-case scaled box so words NEVER collide
+    preparePoemLine(participant, index);
+    // Measure the styled word off-screen and reserve room for its later typography changes.
     element.style.visibility = "hidden";
     element.style.left = "0px";
     element.style.top = "0px";
     participant.contentElement.appendChild(element);
 
     const rect = element.getBoundingClientRect();
-    const rawWidth = Math.max(28, rect.width || element.textContent.length * 18);
-    const rawHeight = Math.max(38, rect.height || typeState.fontSize * 1.25);
+    const renderedFontSize = typeState.fontSize * participant.poemFontScale * lineScale;
+    const rawWidth = Math.max(1, rect.width || element.textContent.length * renderedFontSize * 0.6);
+    const rawHeight = Math.max(1, rect.height || renderedFontSize * 1.25);
 
-    const reservedWidth = isOpeningHalf
-      ? Math.ceil(rawWidth)
-      : Math.ceil(rawWidth * Math.max(1.22, typeState.scaleX + 0.12));
-    const reservedHeight = isOpeningHalf
-      ? Math.ceil(rawHeight)
-      : Math.ceil(rawHeight * Math.max(1.22, typeState.scaleY + 0.12));
+    const maximumWordHeight =
+      TYPE_STATE_RANGES.fontSize[1] *
+      participant.poemFontScale *
+      lineScale *
+      TYPE_STATE_RANGES.scaleY[1] *
+      1.15;
+    const reservedWidth = Math.ceil(rawWidth * 1.2 + POEM_WORD_PADDING);
+    const reservedHeight = Math.ceil(Math.max(rawHeight, maximumWordHeight) + POEM_WORD_PADDING);
 
-    const slot = findNonOverlappingSlot(participant, reservedWidth, reservedHeight, isOpeningHalf);
+    const slot = findNonOverlappingSlot(participant, reservedWidth, reservedHeight);
     element.style.left = `${Math.round(slot.x)}px`;
     element.style.top = `${Math.round(slot.y)}px`;
     element.style.visibility = "visible";
 
     participant.wordCount = index + 1;
     updateParticipantTypography(participant);
-    updateInfographic(participant);
   }
 
   function scheduleNextWord(participant, sessionId, immediate = false) {
     if (participant.wordCount === participant.openingWordCount && !participant.secondHalfStarted) {
       participant.secondHalfStarted = true;
-      const openingElement = participant.wordItems[0]?.element;
-      const openingTop = openingElement?.offsetTop ?? participant.lineCursor.y;
-      const scrollAmount = Math.min(POEM_LINE_HEIGHT, Math.max(0, openingTop - 16));
-      participant.wordItems.slice(0, participant.openingWordCount).forEach((item, index) => {
-        item.element.classList.add("is-scrolling-up");
-        item.element.style.setProperty("--scroll-y", `${-scrollAmount}px`);
-        const box = participant.placedBoxes[index];
-        if (box) {
-          box.top -= scrollAmount;
-          box.bottom -= scrollAmount;
-        }
-      });
-      participant.placedBoxes.splice(0, participant.openingWordCount);
-      const openingLineCount = participant.openingText.split(/\r?\n/).length;
-      participant.lineCursor.y = openingTop - scrollAmount + openingLineCount * POEM_LINE_HEIGHT;
-      participant.lineCursor.x = Math.max(52, Math.round(window.innerWidth * 0.07));
-      showToast("The poem turns; its second half is arriving.");
-      void beginSecondHalf(participant, sessionId);
+      participant.timer = setTimeout(() => {
+        if (participant.generationId !== sessionId || !participant.writing || isSessionFinished) return;
+        participant.timer = undefined;
+
+        const openingElement = participant.wordItems[0]?.element;
+        const openingTop = openingElement?.offsetTop ?? participant.lineCursor.y;
+        const scrollAmount = Math.min(participant.poemLineHeight, Math.max(0, openingTop - 16));
+        participant.wordItems.slice(0, participant.openingWordCount).forEach((item, index) => {
+          item.element.classList.add("is-scrolling-up");
+          item.element.style.setProperty("--scroll-y", `${-scrollAmount}px`);
+          const box = participant.placedBoxes[index];
+          if (box) {
+            box.top -= scrollAmount;
+            box.bottom -= scrollAmount;
+          }
+        });
+        participant.placedBoxes.splice(0, participant.openingWordCount);
+        const openingLineCount = participant.openingText.split(/\r?\n/).length;
+        participant.lineCursor.y =
+          openingTop - scrollAmount + openingLineCount * participant.poemLineHeight;
+        participant.lineCursor.x = poemLeftMargin();
+        showToast("The poem turns; its second half is arriving.");
+        void beginSecondHalf(participant, sessionId);
+      }, OPENING_PAUSE_MS);
       return;
     }
 
     if (participant.wordCount >= participant.poemWordCount) {
       participant.writing = false;
-      participant.completed = true;
       participant.timer = undefined;
       updateControls();
       updateSessionStatus();
@@ -2005,10 +1898,6 @@ function initInstallation() {
     const delay = immediate ? 0 : intervalMin + Math.random() * (intervalMax - intervalMin);
     participant.timer = setTimeout(async () => {
       if (participant.generationId !== sessionId || !participant.writing) return;
-      if (isPaused) {
-        scheduleNextWord(participant, sessionId);
-        return;
-      }
       void refineTypography(participant, sessionId);
       revealPoemWord(participant, participant.wordCount);
       scheduleNextWord(participant, sessionId);
@@ -2047,19 +1936,33 @@ function initInstallation() {
       }
       fallbackPoem = fallbackPoemForParticipant(participant);
       openingLines = fallbackPoem.opening.split(/\r?\n/);
-      showToast("Local generation unavailable · using an original offline opening.");
+      showToast("Could not use that opening · showing an original offline poem.");
     }
     if (participant.generationId !== sessionId) return;
+    updateParticipantPoemLayout(participant);
     const openingText = openingLines.join("\n");
-    participant.openingWordCount = 1;
+    const openingWordLines = openingLines.map(poemWordsFrom);
+    const openingWords = [];
+    participant.poemLineStarts.clear();
+    participant.poemLineScales.clear();
+    participant.currentTypeState.family = fallbackPoem.family;
+    for (const [lineIndex, words] of openingWordLines.entries()) {
+      const lineStart = openingWords.length;
+      if (lineIndex > 0) participant.poemLineStarts.add(lineStart);
+      participant.poemLineScales.set(
+        lineStart,
+        poemLineFontScale(words, participant, true)
+      );
+      openingWords.push(...words);
+    }
+    participant.openingWordCount = openingWords.length;
     participant.openingText = openingText;
     participant.fallbackContinuation = usedFallback
       ? fallbackPoem.continuation
       : fallbackContinuationForParticipant(participant).join("\n");
-    participant.poemWords = [openingText];
-    participant.poemWordCount = 1;
-    participant.currentTypeState.family = fallbackPoem.family;
-    revealPoemWord(participant, 0, true);
+    participant.poemWords = openingWords;
+    participant.poemWordCount = openingWords.length;
+    openingWords.forEach((_, index) => revealPoemWord(participant, index, true));
     scheduleNextWord(participant, sessionId);
   }
 
@@ -2078,34 +1981,47 @@ function initInstallation() {
       if (participant.generationId !== sessionId) return;
       console.error("Could not generate the poem continuation; using an original fallback:", error);
       continuationLines = participant.fallbackContinuation.split(/\r?\n/);
-      showToast("Local continuation unavailable · finishing the poem offline.");
+      const reason = error instanceof Error ? error.message : "unknown generation error";
+      showToast(`Continuation unavailable: ${reason} · using an original fallback.`);
     }
 
     if (participant.generationId !== sessionId) return;
-    const continuationWords = poemWordsFrom(continuationLines.join(" "));
-    if (!continuationWords.length) {
+    if (continuationLines.length < 2 || continuationLines.length > 3) {
       continuationLines = fallbackContinuationForParticipant(participant);
     }
-    const finalContinuationWords = poemWordsFrom(continuationLines.join(" "));
-    if (!finalContinuationWords.length) {
+    const continuationWordLines = continuationLines.map(poemWordsFrom);
+    if (continuationWordLines.some((words) => !words.length)) {
       throw new Error("Poem continuation did not contain any words");
     }
-    participant.poemWords.push(...finalContinuationWords);
+    let nextWordIndex = participant.poemWords.length;
+    for (const [lineIndex, words] of continuationWordLines.entries()) {
+      if (lineIndex > 0) participant.poemLineStarts.add(nextWordIndex);
+      participant.poemLineScales.set(
+        nextWordIndex,
+        poemLineFontScale(words, participant, false)
+      );
+      participant.poemWords.push(...words);
+      nextWordIndex += words.length;
+    }
     participant.poemWordCount = participant.poemWords.length;
-    scheduleNextWord(participant, sessionId);
+    scheduleNextWord(participant, sessionId, true);
   }
 
   async function startWritingForParticipant(participant) {
-    if (!modelsReady || !participant.hasFace || participant.poemStarted || isPaused || isSessionFinished) return;
+    if (!modelsReady || !participant.hasFace || participant.poemStarted || isSessionFinished) return;
     participant.generationId += 1;
     participant.wordCount = 0;
     participant.wordItems = [];
     participant.placedBoxes = [];
-    participant.lineCursor = makeInitialLineCursor();
+    updateParticipantPoemLayout(participant);
     participant.poemWords = [];
     participant.poemWordCount = 0;
+    participant.poemLineStarts = new Set();
+    participant.poemLineScales.clear();
     participant.openingWordCount = 0;
     participant.secondHalfStarted = false;
+    participant.poemEmotion = participant.emotion;
+    participant.poemEmotionIntensity = participant.intensity;
     participant.currentTypeState = makeNeutralTypeState();
     participant.twoHandStretch = 0.5;
     participant.twoHandActive = false;
@@ -2120,14 +2036,12 @@ function initInstallation() {
     participant.smoothedHandOpenness = 0;
     participant.refinementInFlight = false;
     participant.error = undefined;
-    participant.completed = false;
     participant.poemStarted = true;
     participant.writing = true;
     participant.element.hidden = false;
     participant.contentElement.replaceChildren();
     participant.controller = new AbortController();
 
-    if (typeReasoning) typeReasoning.textContent = "";
     showToast("A poem is forming, one word at a time.");
     void beginPoem(participant, participant.generationId);
     updateControls();
@@ -2138,7 +2052,7 @@ function initInstallation() {
     const targets = participants.filter((participant) =>
       participant.hasFace && !participant.poemStarted
     );
-    if (!modelsReady || !targets.length || isPaused || isStarting || isSessionFinished) return;
+    if (!modelsReady || !targets.length || isStarting || isSessionFinished) return;
     isStarting = true;
     if (openingOverlay) openingOverlay.hidden = true;
     showToast("Reading your expression and composing a complete poem.");
@@ -2151,18 +2065,9 @@ function initInstallation() {
     }
   }
 
-  function togglePause() {
-    if (isSessionFinished) return;
-    isPaused = !isPaused;
-    updateControls();
-    updateSessionStatus();
-  }
-
   function clearAll() {
     isStarting = false;
     if (openingOverlay) openingOverlay.hidden = false;
-    isPaused = false;
-    clearFinaleCanvasBuffers();
     if (keepsakeLayer) keepsakeLayer.replaceChildren();
     keepsakes.length = 0;
     for (const participant of participants) {
@@ -2174,7 +2079,6 @@ function initInstallation() {
     mergedWordPairs.clear();
     lastCollisionTime = 0;
     updateStatus("Stage cleared", true);
-    if (typeReasoning) typeReasoning.textContent = "";
     showToast("A new poem will begin when someone enters the frame.");
     updateControls();
   }
@@ -2236,10 +2140,10 @@ function initInstallation() {
         cursor.style.left = `${hands[i].center.x * 100}%`;
         cursor.style.top = `${hands[i].center.y * 100}%`;
         cursor.querySelector(".hand-badge").textContent = "";
-        const hue = participantAccentHue(hands[i].participant, i);
+        const hue = 0;
         cursor.style.setProperty("--cursor-hue", String(hue));
         const ringFill = cursor.querySelector(".progress-ring-fill");
-        ringFill.style.stroke = `hsl(${hue} 96% 74%)`;
+        ringFill.style.stroke = `hsl(${hue} 0% 74%)`;
         ringFill.style.strokeDashoffset = RING_CIRCUMFERENCE * (1 - progress);
       }
 
@@ -2292,7 +2196,7 @@ function initInstallation() {
       if (cursor) {
         cursor.style.left = `${activePoint.x * 100}%`;
         cursor.style.top = `${activePoint.y * 100}%`;
-        const hue = participantAccentHue(hand.participant, i);
+        const hue = 0;
         cursor.style.setProperty("--cursor-hue", String(hue));
       }
 
@@ -2431,7 +2335,7 @@ function initInstallation() {
 
         if (effectiveGesture === "Thumb_Up") {
           if (badge) badge.textContent = "";
-          if (ringFill) ringFill.style.stroke = `hsl(${participantAccentHue(hand.participant, i)} 96% 74%)`;
+          if (ringFill) ringFill.style.stroke = "hsl(0 0% 74%)";
         }
 
         if (progress >= 1 && !hold.triggered) {
@@ -2612,7 +2516,6 @@ function initInstallation() {
 
       resolveWordMerges();
       resolveAllCollisions();
-      updateInfographic(participants[0]);
       for (const participant of participants) participant.hand = undefined;
       updateLiveReadout();
       updateControls();
@@ -2621,41 +2524,16 @@ function initInstallation() {
     requestAnimationFrame(predictWebcam);
   }
 
-  if (drawerToggle && studioDrawer) {
-    drawerToggle.addEventListener("click", () => {
-      const isOpen = !studioDrawer.hidden;
-      studioDrawer.hidden = isOpen;
-      drawerToggle.setAttribute("aria-expanded", String(!isOpen));
-    });
-  }
-
-  if (infographicToggle && typeInfographic) {
-    infographicToggle.addEventListener("click", () => {
-      const isOpen = !typeInfographic.hidden;
-      typeInfographic.hidden = isOpen;
-      infographicToggle.setAttribute("aria-expanded", String(!isOpen));
-    });
-  }
-
   window.addEventListener("keydown", (event) => {
     if (event.code === "Space" && document.activeElement?.tagName !== "INPUT") {
       event.preventDefault();
-      void startWritingAll();
+      if (isSessionFinished) restartInteraction();
+      else void startWritingAll();
     }
   });
 
   if (openingStartButton) openingStartButton.addEventListener("click", startWritingAll);
-  if (writeButton) writeButton.addEventListener("click", startWritingAll);
-  if (pauseButton) pauseButton.addEventListener("click", togglePause);
-  if (clearButton) clearButton.addEventListener("click", clearAll);
-  if (restartButton) restartButton.addEventListener("click", restartInteraction);
-  if (modelInput) {
-    modelInput.addEventListener("change", async () => {
-      ollamaReady = await checkOllama();
-    });
-  }
 
-  initInfographic();
   setupAI();
 }
 

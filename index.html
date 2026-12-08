@@ -3,13 +3,13 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#171226" />
+    <meta name="theme-color" content="#171717" />
     <meta name="description" content="A local, responsive typographic poem shaped by presence and gesture." />
     <meta
       http-equiv="Content-Security-Policy"
       content="default-src 'self'; connect-src 'self' ws://localhost:*; font-src 'self'; img-src 'self' blob:; media-src 'self' blob:; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; worker-src 'self' blob:; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'"
     />
-    <title>STILLFORM — A Living Poem</title>
+    <title>.typomo — A Living Poem</title>
     <link rel="stylesheet" href="/src/style.css" />
   </head>
   <body>
@@ -26,7 +26,7 @@
       <section id="opening-overlay" class="opening-overlay" aria-label="Poem opening">
         <div class="opening-card">
           <div id="opening-start-state">
-            <p class="finale-eyebrow">STILLFORM · FIRST IMPRESSION</p>
+            <p class="opening-eyebrow">.typomo · FIRST IMPRESSION</p>
             <h2>Let the poem meet you.</h2>
             <p class="opening-copy">Step into the frame, then begin when you are ready.</p>
             <button id="opening-start-button" class="primary-button" type="button" disabled>Click to start</button>
@@ -38,7 +38,7 @@
 
       <!-- Each revealed word remains an individually movable object. -->
       <div id="participant-one" class="face-text" aria-live="polite" aria-label="Person one's poem" hidden>
-        <span class="participant-label">P1 · STILLFORM</span>
+        <span class="participant-label">P1 · .typomo</span>
         <div class="sentence-words"></div>
       </div>
 
@@ -59,80 +59,17 @@
         <span class="hand-badge" aria-hidden="true"></span>
       </div>
 
-      <!-- Exhibition finale -->
-      <section id="finale-overlay" class="finale-overlay" hidden>
-        <div class="finale-card">
-          <p class="finale-eyebrow">STILLFORM · SESSION COMPLETE</p>
-          <h2>A moment, made visible.</h2>
-          <p class="finale-sub">A poem shaped in presence.</p>
-          <div class="finale-outputs">
-            <section class="keepsake-preview-panel" aria-label="Visual poem keepsake preview">
-              <p class="finale-eyebrow">VISUAL STUDY</p>
-              <canvas id="keepsake-preview-canvas" width="540" height="810" role="img" aria-label="On-device typographic poem poster preview" hidden></canvas>
-            </section>
-            <div class="qr-panel">
-              <canvas id="poem-qr-canvas" width="220" height="220" role="img" aria-label="Offline plain-text poem QR code" hidden></canvas>
-              <p id="qr-status" class="qr-status" role="status">Preparing offline poem…</p>
-              <p class="privacy-note">Use your phone camera to scan offline—even in airplane mode—and read or copy your poem. No links or saved files are included.</p>
-            </div>
-          </div>
-          <button id="restart-button" class="primary-button" type="button">Begin again</button>
-        </div>
-      </section>
-
-      <!-- Minimal studio identity and status. -->
+      <!-- Minimal identity and status. -->
       <header class="hud-top">
         <div class="brand-pill">
           <span class="live-dot" aria-hidden="true"></span>
-          <h1>STILLFORM</h1>
+          <h1>.typomo</h1>
         </div>
         <div id="ludic-toast" class="ludic-toast" role="status">A poem waits to take form.</div>
-        <div class="top-actions">
-          <button id="infographic-toggle" class="icon-pill" type="button" aria-expanded="true" aria-controls="type-infographic">
-            Type Anatomy
-          </button>
-          <button id="drawer-toggle" class="icon-pill" type="button" aria-expanded="false" aria-controls="studio-drawer">
-            Studio
-          </button>
-        </div>
       </header>
 
-      <!-- Local model and session controls. -->
-      <aside id="studio-drawer" class="studio-drawer" hidden>
-        <div class="drawer-row">
-          <label class="model-control" for="model-name">
-            <span>LOCAL MODEL</span>
-            <input id="model-name" type="text" value="llava:latest" autocomplete="off" spellcheck="false" />
-          </label>
-          <span id="llm-status" role="status">Checking local Ollama model…</span>
-        </div>
-
-        <div class="action-buttons">
-          <button id="write-button" class="primary-button" type="button" disabled>Click to start</button>
-          <button id="pause-button" class="secondary-button" type="button" disabled>Pause</button>
-          <button id="clear-button" class="secondary-button" type="button">Clear all</button>
-        </div>
-      </aside>
-
-      <!-- Live Typographic Anatomy Infographic & Status -->
       <footer class="hud-bottom">
-        <div class="hud-left-stack">
-          <section id="type-infographic" class="type-infographic" aria-label="Live typographic parameter infographic">
-            <div class="infographic-header">
-              <div class="infographic-specimen" id="infographic-specimen" aria-hidden="true">Ag</div>
-              <div class="infographic-meta">
-                <span class="infographic-kicker">LIVE TYPE ANATOMY</span>
-                <strong id="info-family" class="info-family">Roboto Flex</strong>
-                <span id="info-driver" class="info-driver">Awaiting presence…</span>
-              </div>
-            </div>
-            <div id="infographic-axes" class="infographic-axes"></div>
-          </section>
-          <div id="vibe-readout">Loading face and hand tracking…</div>
-        </div>
-        <div class="type-intelligence">
-          <p id="type-reasoning" class="type-reasoning" role="status" aria-live="polite"></p>
-        </div>
+        <div id="vibe-readout">Loading face and hand tracking…</div>
       </footer>
     </main>
 
