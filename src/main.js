@@ -28,6 +28,9 @@ function initInstallation() {
   const llmStatus = document.getElementById("llm-status");
   const modelInput = document.getElementById("model-name");
   const writeButton = document.getElementById("write-button");
+  const openingOverlay = document.getElementById("opening-overlay");
+  const openingStartButton = document.getElementById("opening-start-button");
+  const openingStatus = document.getElementById("opening-status");
   const pauseButton = document.getElementById("pause-button");
   const clearButton = document.getElementById("clear-button");
   const restartButton = document.getElementById("restart-button");
@@ -53,6 +56,10 @@ function initInstallation() {
   // Deliberate, unhurried one-word-at-a-time pacing (2.5s to 3.2s per word)
   const WORD_INTERVAL_MIN_MS = 2500;
   const WORD_INTERVAL_MAX_MS = 3200;
+  const SECOND_HALF_INTERVAL_MIN_MS = 650;
+  const SECOND_HALF_INTERVAL_MAX_MS = 900;
+  const POEM_LINE_HEIGHT = 128;
+  const FACE_TRACKING_INTERVAL_MS = 1000 / 12;
   const CUE_HISTORY_LIMIT = 12;
 
   const TYPE_FAMILY_POOL = [
@@ -135,7 +142,6 @@ function initInstallation() {
     { key: "stroke", label: "STRK", min: 0, max: 5, format: (v) => `${v.toFixed(1)}px` }
   ];
 
-  const SUMMON_HOLD_MS = 4000;
   const JUDGE_HOLD_MS = 1200;
   const FLICKER_GRACE_MS = 350;
 
@@ -188,13 +194,17 @@ function initInstallation() {
     additionalProperties: false
   };
 
+  function poemTopMargin() {
+    return Math.round(window.innerHeight * 0.2);
+  }
+
   function makeInitialLineCursor() {
     const leftMargin = Math.max(52, Math.round(window.innerWidth * 0.07));
-    const topMargin = Math.max(108, Math.round(window.innerHeight * 0.14));
+    const topMargin = poemTopMargin();
     return {
       x: leftMargin,
       y: topMargin,
-      lineHeight: 92
+      lineHeight: POEM_LINE_HEIGHT
     };
   }
 
@@ -227,6 +237,10 @@ function initInstallation() {
       lineCursor: makeInitialLineCursor(),
       poemWords: [],
       poemWordCount: 0,
+      openingWordCount: 0,
+      openingText: "",
+      fallbackContinuation: "",
+      secondHalfStarted: false,
       currentTypeState: undefined,
       refinementStep: 0,
       cueHistory: [],
@@ -261,6 +275,7 @@ function initInstallation() {
   let faceLandmarker;
   let gestureRecognizer;
   let lastVideoTime = -1;
+  let lastFaceTrackingAt = 0;
   let modelsReady = false;
   let isPaused = false;
   let isStarting = false;
@@ -979,6 +994,10 @@ function initInstallation() {
     participant.poemWords = [];
     participant.currentTypeState = undefined;
     participant.refinementStep = 0;
+    participant.openingWordCount = 0;
+    participant.openingText = "";
+    participant.fallbackContinuation = "";
+    participant.secondHalfStarted = false;
     participant.refinementInFlight = false;
     participant.cueHistory = [];
     participant.previousCueCenter = undefined;
@@ -1008,7 +1027,9 @@ function initInstallation() {
     const canStart = participants.some((participant) =>
       participant.hasFace && !participant.poemStarted
     );
-    if (writeButton) writeButton.disabled = !modelsReady || !canStart || isPaused || isStarting || isSessionFinished;
+    const startDisabled = !modelsReady || !canStart || isPaused || isStarting || isSessionFinished;
+    if (writeButton) writeButton.disabled = startDisabled;
+    if (openingStartButton) openingStartButton.disabled = startDisabled;
     if (pauseButton) {
       pauseButton.disabled = countActiveWriters() === 0 || isSessionFinished;
       pauseButton.textContent = isPaused ? "Resume" : "Pause";
@@ -1030,12 +1051,20 @@ function initInstallation() {
     const present = participants.filter((participant) => participant.hasFace);
     if (!present.length) {
       vibeReadout.textContent = "Step into frame";
+      if (openingStatus && !isStarting) {
+        openingStatus.textContent = modelsReady
+          ? "Step into frame to begin."
+          : "Preparing face and hand tracking…";
+      }
       return;
     }
 
     vibeReadout.textContent = present.map((participant) =>
       `P${participant.index + 1}: ${emotionName(participant.emotion)} · ${participant.hasHand ? "Gesture active" : "Face tracked"}`
     ).join("  ·  ");
+    if (openingStatus && !isStarting) {
+      openingStatus.textContent = "Ready when you are.";
+    }
   }
 
   function updateSessionStatus() {
@@ -1149,24 +1178,226 @@ function initInstallation() {
     return text.trim().split(/\s+/).filter(Boolean);
   }
 
-  function fallbackPoemForEmotion(emotion) {
-    const moodByEmotion = {
-      NEUTRAL: "calm",
-      CURIOSITY: "curious",
-      CONFUSED: "stressed",
-      HAPPY: "happy",
-      VERY_HAPPY: "happy",
-      SURPRISED: "excited",
-      ANGER: "stressed",
-      DISGUST: "stressed",
-      FEAR: "fear",
-      SAD: "sad",
-      FOCUS: "calm"
+  function fallbackPoemForParticipant(participant) {
+    const poems = {
+      HAPPY: {
+        opening: ["Your laughter loosens rain from the awning.", "A red kite tugs the afternoon awake."],
+        continuation: ["You follow its bright argument down the block,", "until every window catches a little gold."]
+      },
+      VERY_HAPPY: {
+        opening: ["A paper lantern swings above the doorway.", "Your bright hello sends its shadow dancing."],
+        continuation: ["By evening, the whole street is keeping time,", "with light moving gently from pane to pane."]
+      },
+      CURIOSITY: {
+        opening: ["A brass key glints beside the garden gate.", "You turn it once; somewhere, water answers."],
+        continuation: ["Following that small sound past the roses,", "you find the well reflecting a wider sky."]
+      },
+      SURPRISED: {
+        opening: ["A window bursts open in the passing train.", "Fields rush in, green as an unexpected thought."],
+        continuation: ["You keep that color after the doors close,", "a small country traveling under your ribs."]
+      },
+      ANGER: {
+        opening: ["The kettle strikes its note against the morning.", "You set both hands flat upon the table."],
+        continuation: ["Steam lifts; the hard bright sound grows distant,", "and leaves one clear breath for what comes next."]
+      },
+      DISGUST: {
+        opening: ["You draw the curtain from the crowded street.", "A clean square of sunlight finds the floor."],
+        continuation: ["There, the dust turns slowly into weather,", "and the room becomes your own again."]
+      },
+      FEAR: {
+        opening: ["One porch light keeps watch through the rain.", "You count the steps from gate to doorway."],
+        continuation: ["At the last, a warm hand turns the latch,", "and the storm stays only on the glass."]
+      },
+      SAD: {
+        opening: ["At dusk, you set a cup beside the pane.", "Rain draws narrow roads down the glass."],
+        continuation: ["Across the street, one window answers,", "and the dark becomes a place to rest."]
+      },
+      CONFUSED: {
+        opening: ["Your map opens to a town without a name.", "The river bends where the ink runs thin."],
+        continuation: ["You follow its silver line past the station,", "and find the road by walking it."]
+      },
+      FOCUS: {
+        opening: ["A needle finds the seam beneath your thumb.", "The loose cloth gathers into a single line."],
+        continuation: ["One measured stitch follows another,", "until the torn edge holds its shape."]
+      },
+      NEUTRAL: {
+        opening: ["A blue button rests beside the window.", "Outside, the bus sighs against the curb."],
+        continuation: ["You pocket the ordinary hour,", "and carry its small warmth down the block."]
+      }
     };
-    const mood = moodByEmotion[emotion] ?? "calm";
-    return poemRepository.find((poem) => poem.moodTags.some((tag) =>
-      tag.toLowerCase() === mood
-    )) ?? poemRepository[0];
+    const poem = poems[participant.emotion] ?? poems.NEUTRAL;
+    return {
+      opening: poem.opening.join("\n"),
+      continuation: poem.continuation.join("\n"),
+      family: EMOTION_FAMILY_POOLS[participant.emotion]?.[0] ?? "Roboto Flex"
+    };
+  }
+
+  function fallbackContinuationForParticipant(participant) {
+    const continuations = {
+      HAPPY: ["You carry its small brightness into evening,", "where every window gives it back in gold."],
+      VERY_HAPPY: ["You carry that bright beginning down the street,", "until the whole dusk seems to answer."],
+      CURIOSITY: ["You follow the image past the turning path,", "and find its question opening into sky."],
+      SURPRISED: ["You keep that sudden color as you travel,", "a small wonder changing with the light."],
+      ANGER: ["The hard note fades against the morning glass,", "leaving one clear breath for what comes next."],
+      DISGUST: ["You leave the crowded noise beyond the doorway,", "and let the quieter room become your own."],
+      FEAR: ["You carry that small light through the doorway,", "until the storm is only rain on glass."],
+      SAD: ["The image follows softly into evening,", "and leaves a little room beside the ache."],
+      CONFUSED: ["You follow its line beyond the crossing,", "and find the road by walking it."],
+      FOCUS: ["You follow that careful line to its ending,", "and see the whole shape come clear."],
+      NEUTRAL: ["The small scene travels with you,", "and opens into a road you can keep."]
+    };
+    return continuations[participant.emotion] ?? continuations.NEUTRAL;
+  }
+
+  const REFERENCE_CRAFT_NOTES = {
+    "Pale Fire": "recursive or cosmic scale around a private human moment",
+    "Wild Geese": "self-compassion and belonging in the living world",
+    "Invictus": "quiet endurance under pressure",
+    "Where the Mind Is Without Fear": "an expansive movement toward freedom",
+    "The Old Stoic": "an inward search for independence",
+    "Two-Headed Calf": "tender attention to a brief, vulnerable life",
+    "Do Not Go Gentle into That Good Night": "love and resistance in the face of loss"
+  };
+
+  const POEM_STOP_WORDS = new Set([
+    "a", "an", "and", "are", "as", "at", "be", "been", "but", "by", "do", "for", "from",
+    "has", "have", "he", "her", "his", "i", "in", "into", "is", "it", "its", "me", "my",
+    "of", "on", "or", "our", "she", "that", "the", "their", "them", "there", "they", "this",
+    "to", "was", "we", "were", "what", "when", "where", "which", "who", "will", "with", "you",
+    "your"
+  ]);
+
+  function poemContentTokens(text) {
+    return (text.toLowerCase().match(/[a-z0-9']+/g) ?? [])
+      .filter((token) => !POEM_STOP_WORDS.has(token));
+  }
+
+  function referencePhraseOverlap(lines) {
+    const referencePhrases = new Set();
+    for (const poem of poemRepository) {
+      const tokens = poemContentTokens(poem.text);
+      for (let index = 0; index <= tokens.length - 5; index++) {
+        referencePhrases.add(tokens.slice(index, index + 5).join(" "));
+      }
+    }
+
+    return lines.some((line) => {
+      const tokens = poemContentTokens(line);
+      for (let index = 0; index <= tokens.length - 5; index++) {
+        if (referencePhrases.has(tokens.slice(index, index + 5).join(" "))) return true;
+      }
+      return false;
+    });
+  }
+
+  function repeatsOpeningPhrasing(lines, opening) {
+    const openingTokens = poemContentTokens(opening);
+    const continuationTokens = poemContentTokens(lines.join(" "));
+    const openingPhrases = new Set();
+    for (let index = 0; index <= openingTokens.length - 4; index++) {
+      openingPhrases.add(openingTokens.slice(index, index + 4).join(" "));
+    }
+    for (let index = 0; index <= continuationTokens.length - 4; index++) {
+      if (openingPhrases.has(continuationTokens.slice(index, index + 4).join(" "))) return true;
+    }
+
+    const openingWords = new Set(openingTokens);
+    const sharedWords = new Set(continuationTokens.filter((token) => openingWords.has(token)));
+    return sharedWords.size >= 4 && sharedWords.size / Math.max(1, new Set(continuationTokens).size) >= 0.6;
+  }
+
+  function poemReferenceNotes() {
+    return poemRepository.map(({ title, author, moodTags }) => ({
+      title,
+      author,
+      moodTags,
+      craftNote: REFERENCE_CRAFT_NOTES[title.replace(/\s+\(Baseline\)$/i, "")] ?? "a distinct emotional register"
+    }));
+  }
+
+  function poemLinesFromResponse(rawResponse) {
+    const text = rawResponse
+      .replace(/^```(?:\w+)?\s*/i, "")
+      .replace(/\s*```$/, "")
+      .trim();
+    let lines = text.split(/\r?\n/)
+      .map((line) => line.replace(/^(?:[-*]\s+|\d+[.)]\s+)/, "").trim())
+      .filter((line) => line && !/^(?:opening|continuation|poem|first half|second half)\s*:?\s*$/i.test(line));
+
+    if (lines.length === 1) {
+      const sentences = lines[0].split(/(?<=[.!?])\s+/).filter(Boolean);
+      if (sentences.length > 1) {
+        const midpoint = Math.ceil(sentences.length / 2);
+        lines = [sentences.slice(0, midpoint).join(" "), sentences.slice(midpoint).join(" ")];
+      } else {
+        const words = lines[0].split(/\s+/);
+        const midpoint = Math.ceil(words.length / 2);
+        lines = [words.slice(0, midpoint).join(" "), words.slice(midpoint).join(" ")];
+      }
+    } else if (lines.length > 2) {
+      const midpoint = Math.ceil(lines.length / 2);
+      lines = [lines.slice(0, midpoint).join(" "), lines.slice(midpoint).join(" ")];
+    }
+
+    if (lines.length !== 2 || lines.some((line) => !line || line.length > 140)) {
+      throw new Error("Poem half did not contain two concise lines");
+    }
+    return lines;
+  }
+
+  async function requestPoemHalf(participant, half, opening, signal) {
+    const isOpening = half === "opening";
+    const prompt = [
+      isOpening
+        ? "Write the opening two lines of an original poem for the person in front of the camera."
+        : "Continue and complete the same poem by writing exactly two entirely new lines.",
+      isOpening
+        ? "Establish a vivid, concrete image or action and leave a clear thread for the continuation."
+        : `Continue from the exact moment after this opening: ${JSON.stringify(opening)}.`,
+      isOpening
+        ? "The continuation must be able to develop this image and bring the poem to an earned resolution."
+        : "Treat the opening as already printed. Do not repeat, summarize, or paraphrase its lines or actions. Advance the image with a new detail or consequence, then resolve or transform it in the final line.",
+      "Use the reference works only for broad themes or structure. Do not imitate an author's voice, quote, paraphrase, or reuse distinctive wording or imagery.",
+      "Use entirely fresh, concrete language. Return only two short poetic lines, separated by a newline; no title, labels, explanation, or markdown.",
+      `Reference works and broad craft notes: ${JSON.stringify(poemReferenceNotes())}.`,
+      `Locally tracked expression: ${emotionName(participant.emotion).toLowerCase()} (intensity ${participant.intensity.toFixed(2)}).`,
+      `Rolling facial and hand cues: ${JSON.stringify(cueSummary(participant))}.`
+    ].join(" ");
+
+    for (let attempt = 0; attempt < (isOpening ? 1 : 2); attempt++) {
+      const attemptPrompt = attempt === 0
+        ? prompt
+        : `${prompt} The previous attempt repeated the opening; write a genuinely new continuation that moves the scene forward without reusing its wording or events.`;
+      const response = await fetch("/api/ollama/api/generate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal,
+        body: JSON.stringify({
+          model: selectedModel ?? modelInput.value.trim(),
+          prompt: attemptPrompt,
+          stream: false,
+          keep_alive: "2m",
+          options: { num_predict: isOpening ? 72 : 88, num_ctx: 1024, num_thread: 2, temperature: 0.72 }
+        })
+      });
+      if (!response.ok) throw new Error(`Ollama returned ${response.status}`);
+      const data = await response.json();
+      if (typeof data.response !== "string") {
+        throw new Error("Poem half response did not contain text");
+      }
+
+      const lines = poemLinesFromResponse(data.response);
+      if (referencePhraseOverlap(lines)) {
+        throw new Error("Poem half reused a phrase from a reference poem");
+      }
+      if (!isOpening && repeatsOpeningPhrasing(lines, opening)) {
+        if (attempt === 0) continue;
+        throw new Error("Poem continuation repeated phrasing from its opening");
+      }
+      return lines;
+    }
+    throw new Error("Poem continuation could not be separated from its opening");
   }
 
   function makeNeutralTypeState() {
@@ -1256,12 +1487,10 @@ function initInstallation() {
     if (participant.cueHistory.length > CUE_HISTORY_LIMIT) participant.cueHistory.shift();
   }
 
-  function makeTypeRefinementPrompt(participant, initial = false) {
+  function makeTypeRefinementPrompt(participant) {
     const state = participant.currentTypeState;
     return [
-      initial
-        ? "Choose an expressive initial type treatment through bold numeric deltas to the starting state."
-        : "Sculpt this poem's typography through bold incremental numeric deltas to its accumulated state.",
+      "Sculpt this poem's typography through bold incremental numeric deltas to its accumulated state.",
       "Make large, visible, contrasting changes across the 20 available typefaces so consecutive words feel alive.",
       `Current type state: ${JSON.stringify(state)}.`,
       `Detected expression: ${emotionName(participant.emotion).toLowerCase()} (intensity ${participant.intensity.toFixed(2)}).`,
@@ -1271,48 +1500,6 @@ function initInstallation() {
       "Axis ranges: weight 100–1000, width 25–151, slant -15–0, soft 0–100, wonk/casual/mono 0–1, grade -200–150, optical size 8–144, tracking -0.08–0.35em, size 24–58px, scaleX 0.72–1.32, scaleY 0.8–1.35, skew -16–16deg, rotation -8–8deg, stroke 0–5px.",
       `Allowed families: ${TYPE_FAMILY_POOL.join(", ")}.`
     ].join(" ");
-  }
-
-  async function requestPoemSelection(emotion, signal) {
-    if (!ollamaReady) return fallbackPoemForEmotion(emotion);
-    const poemChoices = poemRepository.map(({ id, title, author, moodTags, text }) => ({
-      id, title, author, moodTags, text
-    }));
-    const selectionSchema = {
-      type: "object",
-      properties: {
-        poemId: { type: "string", enum: poemChoices.map((poem) => poem.id) },
-        reasoning: { type: "string" }
-      },
-      required: ["poemId", "reasoning"],
-      additionalProperties: false
-    };
-    const payload = {
-      model: selectedModel ?? modelInput.value.trim(),
-      prompt: [
-        `Detected emotion: ${emotionName(emotion)}.`,
-        "Select the single existing poem that best fits this uncertain mood. Do not rewrite or combine poems.",
-        `Choose by id from this library: ${JSON.stringify(poemChoices)}`
-      ].join(" "),
-      format: selectionSchema,
-      stream: false,
-      keep_alive: "15m",
-      options: { num_predict: 128, temperature: 0.2 }
-    };
-
-    const response = await fetch("/api/ollama/api/generate", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      signal,
-      body: JSON.stringify(payload)
-    });
-    if (!response.ok) throw new Error(`Ollama returned ${response.status}`);
-    const data = await response.json();
-    if (typeof data.response !== "string") throw new Error("Poem selection response did not contain text");
-    const selection = JSON.parse(data.response);
-    const selectedPoem = poemRepository.find((poem) => poem.id === selection.poemId);
-    if (!selectedPoem) throw new Error("Poem selection did not match a library entry");
-    return selectedPoem;
   }
 
   function parseTypeRefinement(rawResponse) {
@@ -1387,28 +1574,19 @@ function initInstallation() {
     };
   }
 
-  async function requestTypeRefinement(participant, signal, initial = false) {
+  async function requestTypeRefinement(participant, signal) {
     if (!ollamaReady) return fallbackTypeRefinement(participant);
-    const format = initial
-      ? {
-          ...typeRefinementSchema,
-          properties: {
-            ...typeRefinementSchema.properties,
-            family: { type: "string", enum: TYPE_FAMILY_POOL }
-          }
-        }
-      : typeRefinementSchema;
     const response = await fetch("/api/ollama/api/generate", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       signal,
       body: JSON.stringify({
         model: selectedModel ?? modelInput.value.trim(),
-        prompt: makeTypeRefinementPrompt(participant, initial),
-        format,
+        prompt: makeTypeRefinementPrompt(participant),
+        format: typeRefinementSchema,
         stream: false,
-        keep_alive: "15m",
-        options: { num_predict: 280, temperature: 0.85 }
+        keep_alive: "2m",
+        options: { num_predict: 160, num_ctx: 1024, num_thread: 2, temperature: 0.85 }
       })
     });
     if (!response.ok) throw new Error(`Ollama returned ${response.status}`);
@@ -1500,7 +1678,7 @@ function initInstallation() {
   function applyTypeStateToWord(element, baseState, participant) {
     if (!baseState) return;
     const state = liveTypeState(baseState, participant, element);
-    const family = typefaceStacks[state.family] || typefaceStacks["Roboto Flex"];
+    const family = typefaceStacks[element.dataset.fixedFontFamily || state.family] || typefaceStacks["Roboto Flex"];
     const isEnergetic = ["HAPPY", "VERY_HAPPY", "SURPRISED"].includes(participant?.emotion);
 
     element.style.color = "#ffffff";
@@ -1630,14 +1808,14 @@ function initInstallation() {
     }
   }
 
-  async function refineTypography(participant, sessionId, initial = false) {
+  async function refineTypography(participant, sessionId) {
     if (participant.refinementInFlight || participant.generationId !== sessionId) return;
     participant.refinementInFlight = true;
     const controller = new AbortController();
     participant.refinementController = controller;
     let refinement;
     try {
-      refinement = await requestTypeRefinement(participant, controller.signal, initial);
+      refinement = await requestTypeRefinement(participant, controller.signal);
     } catch (error) {
       if (error.name === "AbortError" || participant.generationId !== sessionId) return;
       console.warn("Local typography refinement unavailable; applying a smooth fallback:", error);
@@ -1658,7 +1836,7 @@ function initInstallation() {
     const familyChanged = refinement.family && refinement.family !== state.family;
     if (familyChanged) state.family = refinement.family;
 
-    if (!initial) participant.refinementStep += 1;
+    participant.refinementStep += 1;
     updateParticipantTypography(participant);
     if (typeReasoning) typeReasoning.textContent = refinement.reasoning;
   }
@@ -1672,23 +1850,22 @@ function initInstallation() {
     );
   }
 
-  function findNonOverlappingSlot(participant, reservedWidth, reservedHeight) {
+  function findNonOverlappingSlot(participant, reservedWidth, reservedHeight, isOpeningHalf = false) {
     const leftMargin = Math.max(52, Math.round(window.innerWidth * 0.07));
     const rightLimit = window.innerWidth - leftMargin;
-    const topMargin = Math.max(108, Math.round(window.innerHeight * 0.14));
-    const bottomLimit = window.innerHeight - 110;
+    const topMargin = poemTopMargin();
+    const bottomLimit = window.innerHeight - (isOpeningHalf ? 0 : 110);
     const wordGap = 36;
 
     const cursor = participant.lineCursor;
     let candidateX = cursor.x;
     let candidateY = cursor.y;
-    let currentLineHeight = Math.max(cursor.lineHeight, reservedHeight + 28);
+    const currentLineHeight = POEM_LINE_HEIGHT;
 
     for (let attempt = 0; attempt < 160; attempt++) {
       if (candidateX > leftMargin && candidateX + reservedWidth > rightLimit) {
         candidateX = leftMargin;
         candidateY += currentLineHeight;
-        currentLineHeight = reservedHeight + 28;
       }
 
       const candidateBox = {
@@ -1730,9 +1907,9 @@ function initInstallation() {
     return { x: fallbackBox.left, y: fallbackBox.top };
   }
 
-  function revealPoemWord(participant, index) {
+  function revealPoemWord(participant, index, isOpeningHalf = false) {
     const element = document.createElement("span");
-    element.className = "typed-word";
+    element.className = `typed-word${isOpeningHalf ? " is-opening-half" : ""}`;
     element.textContent = participant.poemWords[index];
     element.setAttribute("aria-label", participant.poemWords[index]);
     element.dataset.dragX = "0";
@@ -1751,6 +1928,10 @@ function initInstallation() {
       typeState.rotation = clamp(typeState.rotation + (Math.random() - 0.5) * 4, ...TYPE_STATE_RANGES.rotation);
     }
 
+    if (isOpeningHalf) {
+      element.dataset.fixedFontFamily = typeState.family;
+      element.style.lineHeight = `${POEM_LINE_HEIGHT}px`;
+    }
     const item = { id: element.dataset.wordId, element, typeState };
     participant.wordItems[index] = item;
     stylePoemWord(item, participant);
@@ -1765,10 +1946,14 @@ function initInstallation() {
     const rawWidth = Math.max(28, rect.width || element.textContent.length * 18);
     const rawHeight = Math.max(38, rect.height || typeState.fontSize * 1.25);
 
-    const reservedWidth = Math.ceil(rawWidth * Math.max(1.22, typeState.scaleX + 0.12));
-    const reservedHeight = Math.ceil(rawHeight * Math.max(1.22, typeState.scaleY + 0.12));
+    const reservedWidth = isOpeningHalf
+      ? Math.ceil(rawWidth)
+      : Math.ceil(rawWidth * Math.max(1.22, typeState.scaleX + 0.12));
+    const reservedHeight = isOpeningHalf
+      ? Math.ceil(rawHeight)
+      : Math.ceil(rawHeight * Math.max(1.22, typeState.scaleY + 0.12));
 
-    const slot = findNonOverlappingSlot(participant, reservedWidth, reservedHeight);
+    const slot = findNonOverlappingSlot(participant, reservedWidth, reservedHeight, isOpeningHalf);
     element.style.left = `${Math.round(slot.x)}px`;
     element.style.top = `${Math.round(slot.y)}px`;
     element.style.visibility = "visible";
@@ -1778,7 +1963,30 @@ function initInstallation() {
     updateInfographic(participant);
   }
 
-  function scheduleNextWord(participant, sessionId) {
+  function scheduleNextWord(participant, sessionId, immediate = false) {
+    if (participant.wordCount === participant.openingWordCount && !participant.secondHalfStarted) {
+      participant.secondHalfStarted = true;
+      const openingElement = participant.wordItems[0]?.element;
+      const openingTop = openingElement?.offsetTop ?? participant.lineCursor.y;
+      const scrollAmount = Math.min(POEM_LINE_HEIGHT, Math.max(0, openingTop - 16));
+      participant.wordItems.slice(0, participant.openingWordCount).forEach((item, index) => {
+        item.element.classList.add("is-scrolling-up");
+        item.element.style.setProperty("--scroll-y", `${-scrollAmount}px`);
+        const box = participant.placedBoxes[index];
+        if (box) {
+          box.top -= scrollAmount;
+          box.bottom -= scrollAmount;
+        }
+      });
+      participant.placedBoxes.splice(0, participant.openingWordCount);
+      const openingLineCount = participant.openingText.split(/\r?\n/).length;
+      participant.lineCursor.y = openingTop - scrollAmount + openingLineCount * POEM_LINE_HEIGHT;
+      participant.lineCursor.x = Math.max(52, Math.round(window.innerWidth * 0.07));
+      showToast("The poem turns; its second half is arriving.");
+      void beginSecondHalf(participant, sessionId);
+      return;
+    }
+
     if (participant.wordCount >= participant.poemWordCount) {
       participant.writing = false;
       participant.completed = true;
@@ -1788,46 +1996,102 @@ function initInstallation() {
       return;
     }
 
-    const delay = WORD_INTERVAL_MIN_MS +
-      Math.random() * (WORD_INTERVAL_MAX_MS - WORD_INTERVAL_MIN_MS);
+    const intervalMin = participant.secondHalfStarted
+      ? SECOND_HALF_INTERVAL_MIN_MS
+      : WORD_INTERVAL_MIN_MS;
+    const intervalMax = participant.secondHalfStarted
+      ? SECOND_HALF_INTERVAL_MAX_MS
+      : WORD_INTERVAL_MAX_MS;
+    const delay = immediate ? 0 : intervalMin + Math.random() * (intervalMax - intervalMin);
     participant.timer = setTimeout(async () => {
       if (participant.generationId !== sessionId || !participant.writing) return;
       if (isPaused) {
         scheduleNextWord(participant, sessionId);
         return;
       }
-      // Strictly one word at a time: finish sculpting typography, then reveal the single word
-      await refineTypography(participant, sessionId);
-      if (participant.generationId !== sessionId || !participant.writing) return;
-      const index = participant.wordCount;
-      revealPoemWord(participant, index);
+      void refineTypography(participant, sessionId);
+      revealPoemWord(participant, participant.wordCount);
       scheduleNextWord(participant, sessionId);
     }, delay);
   }
 
+  async function requestPoemHalfWithTimeout(participant, sessionId, half, opening = "") {
+    const controller = new AbortController();
+    participant.controller = controller;
+    const timeout = setTimeout(() => controller.abort(), 20_000);
+    try {
+      return await requestPoemHalf(participant, half, opening, controller.signal);
+    } finally {
+      clearTimeout(timeout);
+      if (participant.controller === controller) participant.controller = undefined;
+      if (participant.generationId !== sessionId) controller.abort();
+    }
+  }
+
   async function beginPoem(participant, sessionId) {
+    let openingLines;
+    let fallbackPoem;
+    let usedFallback = !ollamaReady;
     try {
       await poemRepositoryReady;
       if (participant.generationId !== sessionId) return;
-      await refineTypography(participant, sessionId, true);
-      if (participant.generationId !== sessionId) return;
-      const poem = await requestPoemSelection(
-        participant.emotion,
-        participant.controller.signal
-      );
-      participant.poemWords = poemWordsFrom(poem.text);
-      participant.poemWordCount = participant.poemWords.length;
+      fallbackPoem = fallbackPoemForParticipant(participant);
+      openingLines = ollamaReady
+        ? await requestPoemHalfWithTimeout(participant, sessionId, "opening")
+        : fallbackPoem.opening.split(/\r?\n/);
     } catch (error) {
-      if (error.name === "AbortError" || participant.generationId !== sessionId) return;
-      console.error("Could not select a poem from the local library:", error);
-      const poem = fallbackPoemForEmotion(participant.emotion);
-      participant.poemWords = poemWordsFrom(poem.text);
-      participant.poemWordCount = participant.poemWords.length;
-      showToast("Using local mood-matched poem.");
+      if (participant.generationId !== sessionId) return;
+      usedFallback = true;
+      if (ollamaReady) {
+        console.error("Could not generate the poem opening; using an original offline poem:", error);
+      }
+      fallbackPoem = fallbackPoemForParticipant(participant);
+      openingLines = fallbackPoem.opening.split(/\r?\n/);
+      showToast("Local generation unavailable · using an original offline opening.");
     }
     if (participant.generationId !== sessionId) return;
-    participant.controller = undefined;
-    revealPoemWord(participant, 0);
+    const openingText = openingLines.join("\n");
+    participant.openingWordCount = 1;
+    participant.openingText = openingText;
+    participant.fallbackContinuation = usedFallback
+      ? fallbackPoem.continuation
+      : fallbackContinuationForParticipant(participant).join("\n");
+    participant.poemWords = [openingText];
+    participant.poemWordCount = 1;
+    participant.currentTypeState.family = fallbackPoem.family;
+    revealPoemWord(participant, 0, true);
+    scheduleNextWord(participant, sessionId);
+  }
+
+  async function beginSecondHalf(participant, sessionId) {
+    let continuationLines;
+    try {
+      continuationLines = ollamaReady
+        ? await requestPoemHalfWithTimeout(
+            participant,
+            sessionId,
+            "continuation",
+            participant.openingText
+          )
+        : participant.fallbackContinuation.split(/\r?\n/);
+    } catch (error) {
+      if (participant.generationId !== sessionId) return;
+      console.error("Could not generate the poem continuation; using an original fallback:", error);
+      continuationLines = participant.fallbackContinuation.split(/\r?\n/);
+      showToast("Local continuation unavailable · finishing the poem offline.");
+    }
+
+    if (participant.generationId !== sessionId) return;
+    const continuationWords = poemWordsFrom(continuationLines.join(" "));
+    if (!continuationWords.length) {
+      continuationLines = fallbackContinuationForParticipant(participant);
+    }
+    const finalContinuationWords = poemWordsFrom(continuationLines.join(" "));
+    if (!finalContinuationWords.length) {
+      throw new Error("Poem continuation did not contain any words");
+    }
+    participant.poemWords.push(...finalContinuationWords);
+    participant.poemWordCount = participant.poemWords.length;
     scheduleNextWord(participant, sessionId);
   }
 
@@ -1840,6 +2104,8 @@ function initInstallation() {
     participant.lineCursor = makeInitialLineCursor();
     participant.poemWords = [];
     participant.poemWordCount = 0;
+    participant.openingWordCount = 0;
+    participant.secondHalfStarted = false;
     participant.currentTypeState = makeNeutralTypeState();
     participant.twoHandStretch = 0.5;
     participant.twoHandActive = false;
@@ -1874,6 +2140,8 @@ function initInstallation() {
     );
     if (!modelsReady || !targets.length || isPaused || isStarting || isSessionFinished) return;
     isStarting = true;
+    if (openingOverlay) openingOverlay.hidden = true;
+    showToast("Reading your expression and composing a complete poem.");
     updateControls();
     try {
       for (const participant of targets) await startWritingForParticipant(participant);
@@ -1891,6 +2159,8 @@ function initInstallation() {
   }
 
   function clearAll() {
+    isStarting = false;
+    if (openingOverlay) openingOverlay.hidden = false;
     isPaused = false;
     clearFinaleCanvasBuffers();
     if (keepsakeLayer) keepsakeLayer.replaceChildren();
@@ -1949,7 +2219,8 @@ function initInstallation() {
 
     const bothThumbsUp = hands.length === 2 &&
       hands[0].gesture === "Thumb_Up" &&
-      hands[1].gesture === "Thumb_Up";
+      hands[1].gesture === "Thumb_Up" &&
+      participants.some((participant) => participant.poemStarted);
 
     if (bothThumbsUp) {
       if (doubleThumbStartTime === 0) {
@@ -2144,9 +2415,7 @@ function initInstallation() {
       }
 
       const owner = participants.find((p) => p.hand?.slotIndex === i) ?? participants.find((p) => p.hasFace);
-      const isHoldable =
-        (effectiveGesture === "Open_Palm" && owner && !owner.writing && !owner.completed) ||
-        effectiveGesture === "Thumb_Up";
+      const isHoldable = effectiveGesture === "Thumb_Up";
 
       if (isHoldable) {
         if (hold.gesture !== effectiveGesture) {
@@ -2156,21 +2425,18 @@ function initInstallation() {
         }
         hold.lastSeenTime = now;
 
-        const requiredMs = effectiveGesture === "Open_Palm" ? SUMMON_HOLD_MS : JUDGE_HOLD_MS;
         const elapsed = now - hold.startTime;
-        const progress = Math.min(1, elapsed / requiredMs);
+        const progress = Math.min(1, elapsed / JUDGE_HOLD_MS);
         if (ringFill) ringFill.style.strokeDashoffset = RING_CIRCUMFERENCE * (1 - progress);
 
-        if (effectiveGesture === "Open_Palm" || effectiveGesture === "Thumb_Up") {
+        if (effectiveGesture === "Thumb_Up") {
           if (badge) badge.textContent = "";
           if (ringFill) ringFill.style.stroke = `hsl(${participantAccentHue(hand.participant, i)} 96% 74%)`;
         }
 
         if (progress >= 1 && !hold.triggered) {
           hold.triggered = true;
-          if (effectiveGesture === "Open_Palm" && owner) {
-            void startWritingForParticipant(owner);
-          } else if (effectiveGesture === "Thumb_Up" && owner) {
+          if (owner) {
             stampKeepsake(owner);
           }
         }
@@ -2238,7 +2504,7 @@ function initInstallation() {
 
   async function setupAI() {
     if (vibeReadout) vibeReadout.textContent = "Loading face & hand tracking…";
-    updateStatus("Checking local Ollama vision model…", true);
+    updateStatus("Checking local Ollama model…", true);
     try {
       const vision = await FilesetResolver.forVisionTasks(
         "/mediapipe/wasm"
@@ -2272,6 +2538,7 @@ function initInstallation() {
       await startCamera();
     } catch (error) {
       if (vibeReadout) vibeReadout.textContent = `Tracking setup failed: ${error.message}`;
+      if (openingStatus) openingStatus.textContent = `Tracking setup failed: ${error.message}`;
       console.error("Could not initialize face and hand tracking:", error);
     }
   }
@@ -2284,14 +2551,17 @@ function initInstallation() {
       video.addEventListener("loadeddata", predictWebcam, { once: true });
     } catch (error) {
       if (vibeReadout) vibeReadout.textContent = `Camera unavailable: ${error.message}`;
+      if (openingStatus) openingStatus.textContent = `Camera unavailable: ${error.message}`;
       console.error("Could not start the webcam:", error);
     }
   }
 
   function predictWebcam() {
-    if (video.currentTime !== lastVideoTime) {
+    const nowInMs = performance.now();
+    if (video.currentTime !== lastVideoTime &&
+        nowInMs - lastFaceTrackingAt >= FACE_TRACKING_INTERVAL_MS) {
       lastVideoTime = video.currentTime;
-      const nowInMs = performance.now();
+      lastFaceTrackingAt = nowInMs;
       const faceResults = faceLandmarker.detectForVideo(video, nowInMs);
       const gestureResults = gestureRecognizer.recognizeForVideo(video, nowInMs);
 
@@ -2311,9 +2581,6 @@ function initInstallation() {
           detectEmotion(face.blendshapes, face.participant.emotionScores)
         );
         face.participant.element.hidden = false;
-        if (!face.participant.poemStarted) {
-          void startWritingForParticipant(face.participant);
-        }
       });
 
       const visibleParticipants = new Set(faces.map((face) => face.participant));
@@ -2377,6 +2644,7 @@ function initInstallation() {
     }
   });
 
+  if (openingStartButton) openingStartButton.addEventListener("click", startWritingAll);
   if (writeButton) writeButton.addEventListener("click", startWritingAll);
   if (pauseButton) pauseButton.addEventListener("click", togglePause);
   if (clearButton) clearButton.addEventListener("click", clearAll);

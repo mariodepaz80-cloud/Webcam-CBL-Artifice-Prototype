@@ -23,6 +23,19 @@
       <!-- Expressive hand-tracking overlay. -->
       <canvas id="hand-skeleton-canvas" aria-hidden="true"></canvas>
 
+      <section id="opening-overlay" class="opening-overlay" aria-label="Poem opening">
+        <div class="opening-card">
+          <div id="opening-start-state">
+            <p class="finale-eyebrow">STILLFORM · FIRST IMPRESSION</p>
+            <h2>Let the poem meet you.</h2>
+            <p class="opening-copy">Step into the frame, then begin when you are ready.</p>
+            <button id="opening-start-button" class="primary-button" type="button" disabled>Click to start</button>
+            <p id="opening-status" class="opening-status" role="status">Preparing face and hand tracking…</p>
+          </div>
+          <p class="opening-privacy">Poem generation uses locally tracked expression and never sends camera images to Ollama.</p>
+        </div>
+      </section>
+
       <!-- Each revealed word remains an individually movable object. -->
       <div id="participant-one" class="face-text" aria-live="polite" aria-label="Person one's poem" hidden>
         <span class="participant-label">P1 · STILLFORM</span>
@@ -95,7 +108,7 @@
         </div>
 
         <div class="action-buttons">
-          <button id="write-button" class="primary-button" type="button" disabled>Begin poem</button>
+          <button id="write-button" class="primary-button" type="button" disabled>Click to start</button>
           <button id="pause-button" class="secondary-button" type="button" disabled>Pause</button>
           <button id="clear-button" class="secondary-button" type="button">Clear all</button>
         </div>
