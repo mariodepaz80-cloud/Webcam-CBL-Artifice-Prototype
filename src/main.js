@@ -1,4 +1,5 @@
 import { FaceLandmarker, GestureRecognizer, FilesetResolver } from "@mediapipe/tasks-vision";
+import QRCode from "qrcode";
 import "@fontsource-variable/roboto-flex/full.css";
 import "@fontsource-variable/fraunces/full.css";
 import "@fontsource-variable/fraunces/full-italic.css";
@@ -22,12 +23,17 @@ function initInstallation() {
   const video = document.getElementById("webcam");
   const skeletonCanvas = document.getElementById("hand-skeleton-canvas");
   const skeletonCtx = skeletonCanvas ? skeletonCanvas.getContext("2d") : null;
-  const vibeReadout = document.getElementById("vibe-readout");
-  const ludicToast = document.getElementById("ludic-toast");
   const defaultModel = "llava:latest";
   const openingOverlay = document.getElementById("opening-overlay");
   const openingStartButton = document.getElementById("opening-start-button");
   const openingStatus = document.getElementById("opening-status");
+  const finaleOverlay = document.getElementById("finale-overlay");
+  const poemQrCanvas = document.getElementById("poem-qr");
+  const qrStatus = document.getElementById("qr-status");
+  const finaleFontNote = document.getElementById("finale-font-note");
+  const finaleRestartButton =
+    document.getElementById("finale-restart-button") ||
+    document.getElementById("restart-button");
   const keepsakeLayer = document.getElementById("keepsake-layer");
   const handCursors = [
     document.getElementById("hand-cursor-0"),
@@ -47,6 +53,9 @@ function initInstallation() {
   const FACE_TRACKING_INTERVAL_MS = 1000 / 12;
   const CUE_HISTORY_LIMIT = 12;
   const poemMeasureContext = document.createElement("canvas").getContext("2d");
+
+  const DEFAULT_VIEWER_URL =
+    "https://sites.data-foundry.net/data.id.tue.nl/djI6cFkweENIbjg0ZjEtc1plcXhMek9hVGtjWnl3TFZZdWs3TERRSjJfdzhmdU9pNlpnZnQ3czlpb0g4SUpDNDhuVGxTbVpTUGZuLU44/index.html";
 
   const TYPE_FAMILY_POOL = [
     "Fraunces",
@@ -339,9 +348,8 @@ function initInstallation() {
   let selectedModel;
   let ollamaReady = false;
   let lastCollisionTime = 0;
-  function showToast(message) {
-    if (ludicToast) ludicToast.textContent = message;
-  }
+
+  function showToast() {}
 
   function emotionName(emotion) {
     return emotion.replaceAll("_", " ");
@@ -580,14 +588,6 @@ function initInstallation() {
     };
   }
 
-  function updateParticipantTypography(participant) {
-    const label = participant.element.querySelector(".participant-label");
-    if (label) {
-      const emo = emotionName(participant.emotion);
-      label.textContent = `P${participant.index + 1} · ${emo}`;
-    }
-  }
-
   function updateKeepsakeTransform(k) {
     k.element.style.left = `${k.pos.x * 100}%`;
     k.element.style.top = `${k.pos.y * 100}%`;
@@ -675,8 +675,6 @@ function initInstallation() {
 
             morphCollidedElement(a, collidableTypeState(b), a.seed);
             morphCollidedElement(b, collidableTypeState(a), b.seed);
-
-            showToast("Two compositions briefly meet.");
           }
         }
       }
@@ -684,10 +682,7 @@ function initInstallation() {
   }
 
   function stampKeepsake(participant) {
-    if (participant.wordCount === 0) {
-      showToast("Let a few words arrive before saving the poem.");
-      return;
-    }
+    if (participant.wordCount === 0) return;
 
     const clone = participant.element.cloneNode(true);
     clone.removeAttribute("id");
@@ -699,8 +694,6 @@ function initInstallation() {
       y: Math.max(0.2, Math.min(0.8, participant.pos.y))
     };
 
-    const label = clone.querySelector(".participant-label");
-    if (label) label.textContent = `STUDY · P${participant.index + 1} (${emotionName(participant.emotion)})`;
     keepsakeLayer.appendChild(clone);
 
     const keepsakeObj = {
@@ -730,7 +723,93 @@ function initInstallation() {
     participant.pos.x = keptPos.x < 0.5 ? 0.68 : 0.32;
     participant.pos.y = 0.36;
     participant.manuallyPlaced = false;
-    showToast(`Poem ${participant.index + 1} saved to the composition.`);
+  }
+
+  function collectPoemEntries() {
+    const activeSources = participants.filter((p) => p.wordCount > 0);
+    const sources = activeSources.length ? activeSources : keepsakes;
+    const raw = [];
+
+    for (const source of sources) {
+      let prevLineStart = null;
+      for (const item of source.wordItems ?? []) {
+        if (!item?.element) continue;
+        const text = item.element.textContent?.trim();
+        if (!text) continue;
+        const lineStart = item.element.dataset.poemLineStart ?? "0";
+        const newLine = prevLineStart !== null && lineStart !== prevLineStart;
+        prevLineStart = lineStart;
+        const font =
+          item.element.dataset.fixedFontFamily ||
+          item.typeState?.family ||
+          "Roboto Flex";
+        raw.push({ t: text, f: font, nl: newLine });
+      }
+    }
+
+    const uniqueFonts = new Set(raw.map((entry) => entry.f).filter(Boolean));
+    const sharedFont = uniqueFonts.size === 1 ? [...uniqueFonts][0] : null;
+
+    // Omit redundant keys so the QR code stays low-density and fast to scan
+    const compactWords = raw.map((entry) => {
+      const item = { t: entry.t };
+      if (entry.nl) item.nl = 1;
+      if (!sharedFont && entry.f) item.f = entry.f;
+      return item;
+    });
+
+    return { words: compactWords, sharedFont };
+  }
+
+  function buildViewerUrl({ words, sharedFont }) {
+    const viewerBase = (
+      import.meta.env.VITE_VIEWER_URL || DEFAULT_VIEWER_URL
+    ).trim();
+
+    const payload = JSON.stringify(
+      sharedFont ? { words, font: sharedFont } : { words }
+    );
+    const bytes = new TextEncoder().encode(payload);
+    let binary = "";
+    for (const byte of bytes) binary += String.fromCharCode(byte);
+    const encoded = btoa(binary);
+
+    return {
+      url: `${viewerBase}#d=${encoded}`,
+      sharedFont
+    };
+  }
+
+  async function renderPoemQr() {
+    if (!poemQrCanvas) return;
+    const collected = collectPoemEntries();
+    const { url, sharedFont } = buildViewerUrl(collected);
+
+    if (finaleFontNote) {
+      finaleFontNote.textContent = sharedFont
+        ? `Typeface preserved: ${sharedFont} (downloadable on mobile)`
+        : "Mixed typefaces — poem PDF available on mobile";
+    }
+
+    try {
+      await QRCode.toCanvas(poemQrCanvas, url, {
+        width: 260,
+        margin: 2,
+        errorCorrectionLevel: "L",
+        color: {
+          dark: "#0f1014",
+          light: "#f5f5f2"
+        }
+      });
+      if (qrStatus) {
+        qrStatus.textContent = "Scan with your phone camera to save your poem.";
+      }
+    } catch (error) {
+      console.error("Could not render poem QR code:", error);
+      if (qrStatus) {
+        qrStatus.textContent = "Could not generate QR code.";
+      }
+    }
   }
 
   function finishInteraction() {
@@ -750,13 +829,15 @@ function initInstallation() {
     }
 
     stage.classList.add("is-finished");
-    showToast("Press Space to begin again.");
+    if (finaleOverlay) finaleOverlay.hidden = false;
+    void renderPoemQr();
     updateControls();
   }
 
   function restartInteraction() {
     isSessionFinished = false;
     stage.classList.remove("is-finished");
+    if (finaleOverlay) finaleOverlay.hidden = true;
     doubleThumbStartTime = 0;
     doubleThumbTriggered = false;
     clearAll();
@@ -816,17 +897,11 @@ function initInstallation() {
     if (openingStartButton) openingStartButton.disabled = startDisabled;
   }
 
-  function updateStatus(message, ready = false) {
-    if (!ready && !isSessionFinished) {
-      showToast(message);
-    }
-  }
+  function updateStatus() {}
 
   function updateLiveReadout() {
-    if (!vibeReadout) return;
     const present = participants.filter((participant) => participant.hasFace);
     if (!present.length) {
-      vibeReadout.textContent = "Step into frame";
       if (openingStatus && !isStarting) {
         openingStatus.textContent = modelsReady
           ? "Step into frame to begin."
@@ -835,9 +910,6 @@ function initInstallation() {
       return;
     }
 
-    vibeReadout.textContent = present.map((participant) =>
-      `P${participant.index + 1}: ${emotionName(participant.emotion)} · ${participant.hasHand ? "Gesture active" : "Face tracked"}`
-    ).join("  ·  ");
     if (openingStatus && !isStarting) {
       openingStatus.textContent = "Ready when you are.";
     }
@@ -846,16 +918,11 @@ function initInstallation() {
   function updateSessionStatus() {
     if (isSessionFinished) return;
     const active = countActiveWriters();
-    if (active) {
-      updateStatus(`Writing a poem (${active} active)`, true);
-      showToast("The poem is arriving one word at a time.");
-      return;
-    }
+    if (active) return;
 
     const failed = participants.find((participant) => participant.error);
     if (failed) {
       updateStatus(`P${failed.index + 1}: ${failed.error}`);
-      return;
     }
   }
 
@@ -872,16 +939,12 @@ function initInstallation() {
       );
       if (!installedModel) {
         selectedModel = undefined;
-        const available = models.map((m) => m.name).join(", ") || "none";
-        updateStatus(`Model "${model}" missing (installed: ${available})`);
         return false;
       }
 
       selectedModel = installedModel.name;
-      updateStatus(`Local model ready · ${selectedModel}`, true);
       return true;
     } catch (error) {
-      updateStatus("Ollama offline · using local poem & live type engine");
       console.warn("Ollama service unreachable:", error);
       return false;
     }
@@ -1713,7 +1776,6 @@ function initInstallation() {
     if (familyChanged) state.family = refinement.family;
 
     participant.refinementStep += 1;
-    updateParticipantTypography(participant);
   }
 
   function boxesIntersect(a, b, margin = 26) {
@@ -1762,13 +1824,11 @@ function initInstallation() {
       if (collides) {
         candidateX += 48;
       } else {
-        // Screen filled vertically: shrink step gently and scan from top for any empty pocket
         candidateY = topMargin;
         candidateX += 32;
       }
     }
 
-    // Fallback: place cleanly below the lowest placed box
     const lowestBottom = participant.placedBoxes.reduce((maxB, b) => Math.max(maxB, b.bottom), topMargin);
     const fallbackBox = {
       left: leftMargin,
@@ -1822,7 +1882,6 @@ function initInstallation() {
     stylePoemWord(item, participant);
 
     preparePoemLine(participant, index);
-    // Measure the styled word off-screen and reserve room for its later typography changes.
     element.style.visibility = "hidden";
     element.style.left = "0px";
     element.style.top = "0px";
@@ -1848,7 +1907,6 @@ function initInstallation() {
     element.style.visibility = "visible";
 
     participant.wordCount = index + 1;
-    updateParticipantTypography(participant);
   }
 
   function scheduleNextWord(participant, sessionId, immediate = false) {
@@ -1875,7 +1933,6 @@ function initInstallation() {
         participant.lineCursor.y =
           openingTop - scrollAmount + openingLineCount * participant.poemLineHeight;
         participant.lineCursor.x = poemLeftMargin();
-        showToast("The poem turns; its second half is arriving.");
         void beginSecondHalf(participant, sessionId);
       }, OPENING_PAUSE_MS);
       return;
@@ -1936,7 +1993,6 @@ function initInstallation() {
       }
       fallbackPoem = fallbackPoemForParticipant(participant);
       openingLines = fallbackPoem.opening.split(/\r?\n/);
-      showToast("Could not use that opening · showing an original offline poem.");
     }
     if (participant.generationId !== sessionId) return;
     updateParticipantPoemLayout(participant);
@@ -1981,8 +2037,6 @@ function initInstallation() {
       if (participant.generationId !== sessionId) return;
       console.error("Could not generate the poem continuation; using an original fallback:", error);
       continuationLines = participant.fallbackContinuation.split(/\r?\n/);
-      const reason = error instanceof Error ? error.message : "unknown generation error";
-      showToast(`Continuation unavailable: ${reason} · using an original fallback.`);
     }
 
     if (participant.generationId !== sessionId) return;
@@ -2042,7 +2096,6 @@ function initInstallation() {
     participant.contentElement.replaceChildren();
     participant.controller = new AbortController();
 
-    showToast("A poem is forming, one word at a time.");
     void beginPoem(participant, participant.generationId);
     updateControls();
     updateSessionStatus();
@@ -2055,7 +2108,6 @@ function initInstallation() {
     if (!modelsReady || !targets.length || isStarting || isSessionFinished) return;
     isStarting = true;
     if (openingOverlay) openingOverlay.hidden = true;
-    showToast("Reading your expression and composing a complete poem.");
     updateControls();
     try {
       for (const participant of targets) await startWritingForParticipant(participant);
@@ -2078,8 +2130,6 @@ function initInstallation() {
     wordOverlapSince.clear();
     mergedWordPairs.clear();
     lastCollisionTime = 0;
-    updateStatus("Stage cleared", true);
-    showToast("A new poem will begin when someone enters the frame.");
     updateControls();
   }
 
@@ -2407,8 +2457,6 @@ function initInstallation() {
   }
 
   async function setupAI() {
-    if (vibeReadout) vibeReadout.textContent = "Loading face & hand tracking…";
-    updateStatus("Checking local Ollama model…", true);
     try {
       const vision = await FilesetResolver.forVisionTasks(
         "/mediapipe/wasm"
@@ -2441,20 +2489,17 @@ function initInstallation() {
       ollamaReady = await checkOllama();
       await startCamera();
     } catch (error) {
-      if (vibeReadout) vibeReadout.textContent = `Tracking setup failed: ${error.message}`;
       if (openingStatus) openingStatus.textContent = `Tracking setup failed: ${error.message}`;
       console.error("Could not initialize face and hand tracking:", error);
     }
   }
 
   async function startCamera() {
-    if (vibeReadout) vibeReadout.textContent = "Requesting camera access…";
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ video: true });
       video.srcObject = stream;
       video.addEventListener("loadeddata", predictWebcam, { once: true });
     } catch (error) {
-      if (vibeReadout) vibeReadout.textContent = `Camera unavailable: ${error.message}`;
       if (openingStatus) openingStatus.textContent = `Camera unavailable: ${error.message}`;
       console.error("Could not start the webcam:", error);
     }
@@ -2506,11 +2551,8 @@ function initInstallation() {
       for (const participant of participants) {
         const hand = participant.hand;
         participant.hasHand = Boolean(hand);
-        if (!participant.element.hidden) {
-          updateParticipantTypography(participant);
-          if (participant.wordCount > 0) {
-            styleAllPoemWords(participant);
-          }
+        if (!participant.element.hidden && participant.wordCount > 0) {
+          styleAllPoemWords(participant);
         }
       }
 
@@ -2533,6 +2575,7 @@ function initInstallation() {
   });
 
   if (openingStartButton) openingStartButton.addEventListener("click", startWritingAll);
+  if (finaleRestartButton) finaleRestartButton.addEventListener("click", restartInteraction);
 
   setupAI();
 }

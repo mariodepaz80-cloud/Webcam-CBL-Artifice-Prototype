@@ -7,7 +7,7 @@
     <meta name="description" content="A local, responsive typographic poem shaped by presence and gesture." />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; connect-src 'self' ws://localhost:*; font-src 'self'; img-src 'self' blob:; media-src 'self' blob:; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; worker-src 'self' blob:; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'"
+      content="default-src 'self'; connect-src 'self' ws://localhost:* https://data.id.tue.nl; font-src 'self'; img-src 'self' blob:; media-src 'self' blob:; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; worker-src 'self' blob:; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'"
     />
     <title>.typomo — A Living Poem</title>
     <link rel="stylesheet" href="/src/style.css" />
@@ -23,6 +23,7 @@
       <!-- Expressive hand-tracking overlay. -->
       <canvas id="hand-skeleton-canvas" aria-hidden="true"></canvas>
 
+      <!-- Welcome Screen -->
       <section id="opening-overlay" class="opening-overlay" aria-label="Poem opening">
         <div class="opening-card">
           <div id="opening-start-state">
@@ -36,9 +37,23 @@
         </div>
       </section>
 
+      <!-- Finale QR Screen (matches Welcome Screen) -->
+      <section id="finale-overlay" class="opening-overlay" aria-label="Poem keepsake" hidden>
+        <div class="opening-card">
+          <p class="opening-eyebrow">.typomo · KEEPSAKE</p>
+          <h2>Take your poem with you.</h2>
+          <p id="finale-font-note" class="opening-copy">Scan the QR code to download your poem as a PDF.</p>
+          <div class="qr-frame">
+            <canvas id="poem-qr" width="220" height="220"></canvas>
+          </div>
+          <p id="qr-status" class="opening-status" role="status"></p>
+          <button id="restart-button" class="primary-button" type="button">Begin again</button>
+          <p class="opening-privacy">Only your generated words and typeface metadata are encoded—zero camera data ever leaves this device.</p>
+        </div>
+      </section>
+
       <!-- Each revealed word remains an individually movable object. -->
       <div id="participant-one" class="face-text" aria-live="polite" aria-label="Person one's poem" hidden>
-        <span class="participant-label">P1 · .typomo</span>
         <div class="sentence-words"></div>
       </div>
 
@@ -59,18 +74,12 @@
         <span class="hand-badge" aria-hidden="true"></span>
       </div>
 
-      <!-- Minimal identity and status. -->
+      <!-- Minimal identity. -->
       <header class="hud-top">
-        <div class="brand-pill">
-          <span class="live-dot" aria-hidden="true"></span>
-          <h1>.typomo</h1>
+        <div class="brand-logo">
+          <img src="/typomo-logo.jpg" alt=".typomo" />
         </div>
-        <div id="ludic-toast" class="ludic-toast" role="status">A poem waits to take form.</div>
       </header>
-
-      <footer class="hud-bottom">
-        <div id="vibe-readout">Loading face and hand tracking…</div>
-      </footer>
     </main>
 
     <script type="module" src="/src/main.js"></script>
