@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#171717" />
+    <meta name="theme-color" content="#e6e6e6" />
     <meta name="description" content="A local, responsive typographic poem shaped by presence and gesture." />
     <meta
       http-equiv="Content-Security-Policy"
@@ -15,8 +15,6 @@
   <body>
     <main id="stage" aria-label="Interactive living poem">
       <video id="webcam" autoplay playsinline muted></video>
-      <div class="stage-vignette" aria-hidden="true"></div>
-
       <!-- Saved poems remain part of the final composition. -->
       <div id="keepsake-layer" aria-label="Saved keepsake typography"></div>
 
@@ -27,6 +25,7 @@
       <section id="opening-overlay" class="opening-overlay" aria-label="Poem opening">
         <div class="opening-card">
           <div id="opening-start-state">
+            <img class="opening-logo" src="/typomo-logo.jpg" alt=".typomo" />
             <p class="opening-eyebrow">.typomo · FIRST IMPRESSION</p>
             <h2>Let the poem meet you.</h2>
             <p class="opening-copy">Step into the frame, then begin when you are ready.</p>
@@ -38,17 +37,11 @@
       </section>
 
       <!-- Finale QR Screen (matches Welcome Screen) -->
-      <section id="finale-overlay" class="opening-overlay" aria-label="Poem keepsake" hidden>
-        <div class="opening-card">
-          <p class="opening-eyebrow">.typomo · KEEPSAKE</p>
-          <h2>Take your poem with you.</h2>
-          <p id="finale-font-note" class="opening-copy">Scan the QR code to download your poem as a PDF.</p>
-          <div class="qr-frame">
-            <canvas id="poem-qr" width="220" height="220"></canvas>
-          </div>
-          <p id="qr-status" class="opening-status" role="status"></p>
-          <button id="restart-button" class="primary-button" type="button">Begin again</button>
-          <p class="opening-privacy">Only your generated words and typeface metadata are encoded—zero camera data ever leaves this device.</p>
+      <section id="finale-overlay" class="opening-overlay finale-overlay" aria-label="Poem keepsake" hidden>
+        <div class="opening-card finale-card">
+          <canvas id="poem-qr" width="220" height="220"></canvas>
+          <p id="qr-status" class="opening-status" role="status" hidden></p>
+          <p class="finale-caption">Take your poem and typography with you</p>
         </div>
       </section>
 
@@ -63,7 +56,6 @@
           <circle class="progress-ring-bg" cx="32" cy="32" r="26" />
           <circle class="progress-ring-fill" cx="32" cy="32" r="26" />
         </svg>
-        <span class="hand-badge" aria-hidden="true"></span>
       </div>
 
       <div id="hand-cursor-1" class="hand-cursor" hidden>
@@ -71,7 +63,6 @@
           <circle class="progress-ring-bg" cx="32" cy="32" r="26" />
           <circle class="progress-ring-fill" cx="32" cy="32" r="26" />
         </svg>
-        <span class="hand-badge" aria-hidden="true"></span>
       </div>
 
       <!-- Minimal identity. -->

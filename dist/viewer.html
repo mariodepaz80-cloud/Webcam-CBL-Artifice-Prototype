@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>.typomo — Keepsake</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Archivo:ital,wght@0,400;0,700;1,400&family=Bodoni+Moda:ital,wght@0,400;0,700;1,400&family=Bungee&family=Cinzel:wght@400;700&family=Climate+Crisis&family=Cormorant+Garamond:ital,wght@0,400;0,700;1,400&family=DM+Serif+Display&family=Fraunces:ital,wght@0,400;0,700;1,400&family=Henny+Penny&family=IBM+Plex+Mono:ital,wght@0,400;0,700;1,400&family=IM+Fell+English:ital@0;1&family=JetBrains+Mono:ital,wght@0,400;0,700;1,400&family=Kablammo&family=Playfair+Display:ital,wght@0,400;0,700;1,400&family=Recursive:ital,wght@0,400;0,700;1,400&family=Roboto+Flex:wght@400;700&family=Rubik+Glitch&family=Space+Grotesk:wght@400;700&family=Syne:wght@400;700&family=UnifrakturCook:wght@700&display=swap"
+      rel="stylesheet"
+    />
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <style>
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        min-height: 100dvh;
+        background: #171717;
+        color: #f1f1f1;
+        font-family: "Space Grotesk", system-ui, sans-serif;
+        display: grid;
+        place-items: center;
+        padding: 24px 16px;
+      }
+      .card {
+        width: min(540px, 100%);
+        padding: 32px 24px;
+        border: 1px solid rgb(224 224 224 / 20%);
+        border-radius: 20px;
+        background: linear-gradient(145deg, rgb(37 37 37 / 96%), rgb(19 19 19 / 97%));
+        text-align: center;
+      }
+      .eyebrow {
+        margin: 0;
+        color: #b6b6b6;
+        font-size: 0.72rem;
+        font-weight: 700;
+        letter-spacing: 0.16em;
+      }
+      h1 {
+        margin: 12px 0 20px;
+        font-family: "Fraunces", serif;
+        font-size: 1.8rem;
+        font-weight: 400;
+      }
+      .poem-preview {
+        padding: 24px 18px;
+        margin-bottom: 22px;
+        border-radius: 12px;
+        background: #111111;
+        border: 1px solid rgb(255 255 255 / 12%);
+        line-height: 1.5;
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        gap: 8px 12px;
+      }
+      .actions {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+      button, a.btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-height: 44px;
+        padding: 0 18px;
+        border-radius: 8px;
+        font-size: 0.9rem;
+        font-weight: 600;
+        text-decoration: none;
+        cursor: pointer;
+        border: none;
+      }
+      .primary {
+        background: linear-gradient(110deg, #f4f4f4, #c4c4c4 72%, #969696);
+        color: #1c1c1c;
+      }
+      .secondary {
+        background: transparent;
+        color: #f1f1f1;
+        border: 1px solid rgb(241 241 241 / 38%);
+      }
+    </style>
+  </head>
+  <body>
+    <main class="card">
+      <p class="eyebrow">.typomo · KEEPSAKE</p>
+      <h1>Your Living Poem</h1>
+      <div id="poem-preview" class="poem-preview"></div>
+      <div class="actions">
+        <button id="download-pdf" class="primary" type="button">Download Poem (PDF)</button>
+        <a id="download-font" class="btn secondary" hidden target="_blank" rel="noopener">Download Font</a>
+      </div>
+    </main>
+
+    <script>
+      const hash = window.location.hash.replace(/^#d=/, "");
+      let payload = { words: [], font: null };
+      try {
+        if (hash) {
+          payload = JSON.parse(decodeURIComponent(escape(atob(hash))));
+        }
+      } catch (e) {
+        console.error("Invalid poem hash:", e);
+      }
+
+      const preview = document.getElementById("poem-preview");
+      for (const item of payload.words || []) {
+        const span = document.createElement("span");
+        span.textContent = item.w;
+        span.style.fontFamily = `'${item.f}', sans-serif`;
+        span.style.fontWeight = item.wt || 400;
+        span.style.fontStyle = (item.sl || 0) < -2 ? "italic" : "normal";
+        span.style.fontSize = `${Math.min(34, Math.max(18, Math.round((item.sz || 28) * 0.75)))}px`;
+        preview.appendChild(span);
+      }
+
+      // Show font download ONLY if all words share the same font
+      const fontBtn = document.getElementById("download-font");
+      if (payload.font) {
+        const slug = payload.font.replace(/\s+/g, "+");
+        fontBtn.hidden = false;
+        fontBtn.textContent = `Download Font (${payload.font})`;
+        fontBtn.href = `https://fonts.google.com/specimen/${slug}`;
+      }
+
+      // Direct PDF download using jsPDF
+      document.getElementById("download-pdf").addEventListener("click", () => {
+        const { jsPDF } = window.jspdf;
+        const doc = new jsPDF({ unit: "mm", format: "a4" });
+        doc.setFillColor(23, 23, 23);
+        doc.rect(0, 0, 210, 297, "F");
+        doc.setTextColor(182, 182, 182);
+        doc.setFontSize(10);
+        doc.text(".typomo — A Living Poem", 20, 24);
+
+        doc.setTextColor(241, 241, 241);
+        doc.setFontSize(20);
+        const fullText = (payload.words || []).map((item) => item.w).join(" ");
+        const lines = doc.splitTextToSize(fullText, 170);
+        doc.text(lines, 20, 44);
+
+        if (payload.font) {
+          doc.setFontSize(10);
+          doc.setTextColor(182, 182, 182);
+          doc.text(`Typeface: ${payload.font}`, 20, 275);
+        }
+        doc.save("typomo-poem.pdf");
+      });
+    </script>
+  </body>
+</html>

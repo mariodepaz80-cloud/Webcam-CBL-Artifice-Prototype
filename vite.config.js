@@ -1,7 +1,7 @@
 export default {
   server: {
     host: "localhost",
-    strictPort: true,
+    strictPort: false,
     proxy: {
       "/api/ollama": {
         target: "http://127.0.0.1:11434",
@@ -12,6 +12,6 @@ export default {
   },
   preview: {
     host: "localhost",
-    strictPort: true
+    strictPort: false
   }
 };

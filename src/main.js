@@ -1,11 +1,11 @@
 import { FaceLandmarker, GestureRecognizer, FilesetResolver } from "@mediapipe/tasks-vision";
 import QRCode from "qrcode";
-import "@fontsource-variable/roboto-flex/full.css";
-import "@fontsource-variable/fraunces/full.css";
-import "@fontsource-variable/fraunces/full-italic.css";
-import "@fontsource-variable/recursive/full.css";
+import "@fontsource-variable/roboto-flex/standard.css";
+import "@fontsource-variable/fraunces/standard.css";
+import "@fontsource-variable/fraunces/standard-italic.css";
+import "@fontsource-variable/recursive/standard.css";
 import "@fontsource-variable/space-grotesk/index.css";
-import "@fontsource-variable/bodoni-moda/index.css";
+import "@fontsource-variable/bodoni-moda/standard.css";
 import "@fontsource/im-fell-english/latin.css";
 import "@fontsource/im-fell-english/latin-italic.css";
 
@@ -23,17 +23,15 @@ function initInstallation() {
   const video = document.getElementById("webcam");
   const skeletonCanvas = document.getElementById("hand-skeleton-canvas");
   const skeletonCtx = skeletonCanvas ? skeletonCanvas.getContext("2d") : null;
-  const defaultModel = "llava:latest";
+  const USE_LLM_TYPOGRAPHY = false;
+  const AUTO_RETURN_MS = 0;
+  const defaultModel = import.meta.env.VITE_OLLAMA_MODEL || "qwen3:3b";
   const openingOverlay = document.getElementById("opening-overlay");
   const openingStartButton = document.getElementById("opening-start-button");
   const openingStatus = document.getElementById("opening-status");
   const finaleOverlay = document.getElementById("finale-overlay");
   const poemQrCanvas = document.getElementById("poem-qr");
   const qrStatus = document.getElementById("qr-status");
-  const finaleFontNote = document.getElementById("finale-font-note");
-  const finaleRestartButton =
-    document.getElementById("finale-restart-button") ||
-    document.getElementById("restart-button");
   const keepsakeLayer = document.getElementById("keepsake-layer");
   const handCursors = [
     document.getElementById("hand-cursor-0"),
@@ -45,7 +43,8 @@ function initInstallation() {
   const WORD_INTERVAL_MAX_MS = 3000;
   const SECOND_HALF_INTERVAL_MIN_MS = 2000;
   const SECOND_HALF_INTERVAL_MAX_MS = 3000;
-  const OPENING_PAUSE_MS = 5000;
+  const HALF_PAUSE_MS = 1800;
+  let headerHeight = 72;
   const MAX_POEM_LINE_HEIGHT = 128;
   const MAX_POEM_LINES = 6;
   const MAX_POEM_WORDS_PER_LINE = 12;
@@ -188,30 +187,29 @@ function initInstallation() {
   };
 
   function poemTopMargin() {
-    return Math.round(window.innerHeight * 0.2);
+    return Math.round(headerHeight + 16);
   }
 
   function poemLeftMargin() {
-    return Math.min(52, Math.max(12, Math.round(window.innerWidth * 0.07)));
+    const inset = getComputedStyle(document.documentElement).getPropertyValue("--frame-inset");
+    const frameInset = parseFloat(inset) || 24;
+    return Math.max(frameInset + 12, Math.round(window.innerWidth * 0.07));
   }
 
   function poemLayoutMetrics() {
     const height = window.innerHeight;
-    const lineHeight = Math.min(
-      MAX_POEM_LINE_HEIGHT,
-      Math.max(1, Math.floor(Math.min(
-        (height * 0.8 - 24) / 5,
-        (height - 40) / MAX_POEM_LINES
-      )))
-    );
-    const maxWordHeight =
-      TYPE_STATE_RANGES.fontSize[1] * TYPE_STATE_RANGES.scaleY[1] * 1.15;
+    const openingTop = poemTopMargin();
+    const openingBottom = height * 0.5;
+    const continuationBottom = height - (parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--frame-inset")) || 24);
+    const lineHeight = Math.max(42, Math.floor((openingBottom - openingTop) / 3));
+    const maxWordHeight = TYPE_STATE_RANGES.fontSize[1] * TYPE_STATE_RANGES.scaleY[1] * 1.15;
     return {
       lineHeight,
-      fontScale: Math.min(1, Math.max(
-        0.001,
-        (lineHeight - POEM_WORD_PADDING - 1) / maxWordHeight
-      ))
+      fontScale: Math.max(0.001, (lineHeight - POEM_WORD_PADDING - 1) / maxWordHeight),
+      openingTop,
+      openingBottom,
+      continuationTop: height * 0.5 + 12,
+      continuationBottom
     };
   }
 
@@ -235,6 +233,21 @@ function initInstallation() {
     participant.lineCursor = makeInitialLineCursor(metrics.lineHeight);
   }
 
+  function updateHeaderHeight() {
+    const logo = document.querySelector(".brand-logo img");
+    const bottom = logo?.getBoundingClientRect().bottom ?? 72;
+    headerHeight = Math.round(bottom + 16);
+    document.documentElement.style.setProperty("--header-h", `${headerHeight}px`);
+  }
+
+  function reflowExistingWords() {
+    for (const participant of participants) {
+      if (!participant.wordCount) continue;
+      updateParticipantPoemLayout(participant);
+      styleAllPoemWords(participant);
+    }
+  }
+
   function poemLineFontScale(words, participant, isOpening) {
     if (!words.length) return 1;
     const state = participant.currentTypeState;
@@ -256,8 +269,11 @@ function initInstallation() {
     const safetyFactor = isOpening ? 1.25 : 1.45;
     const reservedWidth = textWidth * safetyFactor +
       words.length * POEM_WORD_PADDING + gapWidth;
-    return Math.min(1, Math.max(0.001, (availableWidth - gapWidth) /
-      Math.max(1, reservedWidth - gapWidth)));
+    const widthScale = (availableWidth - gapWidth) /
+      Math.max(1, reservedWidth - gapWidth);
+    const maxScaleByHeight = participant.poemLineHeight /
+      Math.max(1, measureSize * TYPE_STATE_RANGES.scaleY[1] * 1.15);
+    return Math.max(0.001, Math.min(maxScaleByHeight * 1.08, widthScale));
   }
 
   function lineStartForWord(participant, index) {
@@ -306,6 +322,7 @@ function initInstallation() {
       openingWordCount: 0,
       openingText: "",
       fallbackContinuation: "",
+      continuationPromise: null,
       secondHalfStarted: false,
       currentTypeState: undefined,
       refinementStep: 0,
@@ -337,11 +354,14 @@ function initInstallation() {
   ];
 
   let doubleThumbStartTime = 0;
+  let doubleThumbLastSeenTime = 0;
   let doubleThumbTriggered = false;
+  let doubleThumbLastCenters = [];
   let faceLandmarker;
   let gestureRecognizer;
   let lastVideoTime = -1;
   let lastFaceTrackingAt = 0;
+  let lastGestureTrackingAt = 0;
   let modelsReady = false;
   let isStarting = false;
   let isSessionFinished = false;
@@ -349,14 +369,14 @@ function initInstallation() {
   let ollamaReady = false;
   let lastCollisionTime = 0;
 
-  function showToast() {}
-
   function emotionName(emotion) {
     return emotion.replaceAll("_", " ");
   }
 
   function categoryScore(categories, name) {
-    return categories.find((category) => category.categoryName === name)?.score ?? 0;
+    return categories instanceof Map
+      ? categories.get(name) ?? 0
+      : categories.find((category) => category.categoryName === name)?.score ?? 0;
   }
 
   function isClosedFist(landmarks) {
@@ -371,6 +391,39 @@ function initInstallation() {
         Math.hypot(joint.x - wrist.x, joint.y - wrist.y);
     }).length;
     return curledFingers >= 3;
+  }
+
+  function isThumbUpGesture(hand) {
+    if (!hand) return false;
+    if (hand.gesture === "Thumb_Up") return true;
+    const lms = hand.landmarks;
+    if (!lms || lms.length < 21) return false;
+
+    const palmSize = Math.hypot(lms[9].x - lms[0].x, lms[9].y - lms[0].y) || 0.001;
+    const thumbExtended =
+      lms[4].y < lms[3].y &&
+      lms[4].y < lms[2].y &&
+      lms[2].y - lms[4].y > palmSize * 0.35 &&
+      lms[4].y < Math.min(lms[8].y, lms[12].y, lms[16].y, lms[20].y) -
+        palmSize * 0.15;
+    const curledFingers = [
+      [8, 6],
+      [12, 10],
+      [16, 14],
+      [20, 18]
+    ].filter(([tipIndex, pipIndex]) => {
+      const tip = lms[tipIndex];
+      const pip = lms[pipIndex];
+      const tipCloserToWrist =
+        Math.hypot(tip.x - lms[0].x, tip.y - lms[0].y) <
+        Math.hypot(pip.x - lms[0].x, pip.y - lms[0].y) * 1.15;
+      const tipCloserToPalm =
+        Math.hypot(tip.x - lms[9].x, tip.y - lms[9].y) <
+        Math.hypot(pip.x - lms[9].x, pip.y - lms[9].y) * 1.15;
+      return tipCloserToWrist || tipCloserToPalm;
+    }).length;
+
+    return thumbExtended && curledFingers >= 3;
   }
 
   function updatePinchState(hand, slotIndex, now) {
@@ -441,14 +494,11 @@ function initInstallation() {
       if (!lms || lms.length < 21) return;
 
       const isPinch = handHoldState[idx]?.isPinching;
-      const hue = 0;
-      const strokeColor = `hsl(${hue} 0% ${isPinch ? 88 : 68}% / ${isPinch ? 0.96 : 0.82})`;
+      const strokeColor = isPinch ? "#000000" : "#000000";
 
       skeletonCtx.save();
       skeletonCtx.lineWidth = 2.5;
       skeletonCtx.strokeStyle = strokeColor;
-      skeletonCtx.shadowColor = strokeColor;
-      skeletonCtx.shadowBlur = 10;
 
       for (const [startIdx, endIdx] of HAND_CONNECTIONS) {
         const a = lms[startIdx];
@@ -467,7 +517,7 @@ function initInstallation() {
 
         skeletonCtx.beginPath();
         skeletonCtx.arc(x, y, isTip ? 5 : 3.2, 0, Math.PI * 2);
-        skeletonCtx.fillStyle = isTip ? "hsl(0 0% 84%)" : strokeColor;
+        skeletonCtx.fillStyle = isPinch ? "#000000" : "#8a8a8a";
         skeletonCtx.fill();
       }
 
@@ -476,6 +526,9 @@ function initInstallation() {
   }
 
   function detectEmotion(categories = [], previousScores = {}) {
+    if (!(categories instanceof Map)) {
+      categories = new Map(categories.map((category) => [category.categoryName, category.score]));
+    }
     const smile = (categoryScore(categories, "mouthSmileLeft") + categoryScore(categories, "mouthSmileRight")) / 2;
     const cheekSquint = (categoryScore(categories, "cheekSquintLeft") + categoryScore(categories, "cheekSquintRight")) / 2;
     const browDown = (categoryScore(categories, "browDownLeft") + categoryScore(categories, "browDownRight")) / 2;
@@ -785,34 +838,27 @@ function initInstallation() {
     const collected = collectPoemEntries();
     const { url, sharedFont } = buildViewerUrl(collected);
 
-    if (finaleFontNote) {
-      finaleFontNote.textContent = sharedFont
-        ? `Typeface preserved: ${sharedFont} (downloadable on mobile)`
-        : "Mixed typefaces — poem PDF available on mobile";
-    }
-
     try {
       await QRCode.toCanvas(poemQrCanvas, url, {
         width: 260,
         margin: 2,
         errorCorrectionLevel: "L",
         color: {
-          dark: "#0f1014",
-          light: "#f5f5f2"
+          dark: "#000000",
+          light: "#ffffff"
         }
       });
-      if (qrStatus) {
-        qrStatus.textContent = "Scan with your phone camera to save your poem.";
-      }
+      if (qrStatus) qrStatus.hidden = true;
     } catch (error) {
       console.error("Could not render poem QR code:", error);
       if (qrStatus) {
+        qrStatus.hidden = false;
         qrStatus.textContent = "Could not generate QR code.";
       }
     }
   }
 
-  function finishInteraction() {
+  async function finishInteraction() {
     if (isSessionFinished) return;
     isSessionFinished = true;
 
@@ -830,8 +876,9 @@ function initInstallation() {
 
     stage.classList.add("is-finished");
     if (finaleOverlay) finaleOverlay.hidden = false;
-    void renderPoemQr();
+    if (poemQrCanvas) poemQrCanvas.hidden = false;
     updateControls();
+    await renderPoemQr();
   }
 
   function restartInteraction() {
@@ -839,7 +886,9 @@ function initInstallation() {
     stage.classList.remove("is-finished");
     if (finaleOverlay) finaleOverlay.hidden = true;
     doubleThumbStartTime = 0;
+    doubleThumbLastSeenTime = 0;
     doubleThumbTriggered = false;
+    doubleThumbLastCenters = [];
     clearAll();
   }
 
@@ -864,6 +913,7 @@ function initInstallation() {
     participant.openingWordCount = 0;
     participant.openingText = "";
     participant.fallbackContinuation = "";
+    participant.continuationPromise = null;
     participant.secondHalfStarted = false;
     participant.refinementInFlight = false;
     participant.cueHistory = [];
@@ -885,10 +935,6 @@ function initInstallation() {
     }
   }
 
-  function countActiveWriters() {
-    return participants.filter((participant) => participant.writing).length;
-  }
-
   function updateControls() {
     const canStart = participants.some((participant) =>
       participant.hasFace && !participant.poemStarted
@@ -896,8 +942,6 @@ function initInstallation() {
     const startDisabled = !modelsReady || !canStart || isStarting || isSessionFinished;
     if (openingStartButton) openingStartButton.disabled = startDisabled;
   }
-
-  function updateStatus() {}
 
   function updateLiveReadout() {
     const present = participants.filter((participant) => participant.hasFace);
@@ -912,17 +956,6 @@ function initInstallation() {
 
     if (openingStatus && !isStarting) {
       openingStatus.textContent = "Ready when you are.";
-    }
-  }
-
-  function updateSessionStatus() {
-    if (isSessionFinished) return;
-    const active = countActiveWriters();
-    if (active) return;
-
-    const failed = participants.find((participant) => participant.error);
-    if (failed) {
-      updateStatus(`P${failed.index + 1}: ${failed.error}`);
     }
   }
 
@@ -943,6 +976,21 @@ function initInstallation() {
       }
 
       selectedModel = installedModel.name;
+      try {
+        await fetch("/api/ollama/api/generate", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            model: selectedModel,
+            prompt: "Ready.",
+            stream: false,
+            keep_alive: "30m",
+            options: { num_predict: 1, num_ctx: 128, temperature: 0 }
+          })
+        });
+      } catch (error) {
+        console.warn("Ollama warm-up failed:", error);
+      }
       return true;
     } catch (error) {
       console.warn("Ollama service unreachable:", error);
@@ -975,6 +1023,18 @@ function initInstallation() {
   ];
 
   let poemRepository = FALLBACK_POEM_REPOSITORY;
+  let cachedReferencePhrases = new Set();
+
+  function rebuildReferencePhrases() {
+    const phrases = new Set();
+    for (const poem of poemRepository) {
+      const tokens = poemContentTokens(poem.text);
+      for (let index = 0; index <= tokens.length - 5; index++) {
+        phrases.add(tokens.slice(index, index + 5).join(" "));
+      }
+    }
+    cachedReferencePhrases = phrases;
+  }
 
   async function loadPoemRepository() {
     try {
@@ -990,8 +1050,10 @@ function initInstallation() {
         throw new Error("Poem library has an invalid format");
       }
       poemRepository = poems;
+      rebuildReferencePhrases();
     } catch (error) {
       poemRepository = FALLBACK_POEM_REPOSITORY;
+      rebuildReferencePhrases();
       console.warn("Could not load /poems.json; using the built-in poem library:", error);
     }
   }
@@ -1201,18 +1263,10 @@ function initInstallation() {
   }
 
   function referencePhraseOverlap(lines) {
-    const referencePhrases = new Set();
-    for (const poem of poemRepository) {
-      const tokens = poemContentTokens(poem.text);
-      for (let index = 0; index <= tokens.length - 5; index++) {
-        referencePhrases.add(tokens.slice(index, index + 5).join(" "));
-      }
-    }
-
     return lines.some((line) => {
       const tokens = poemContentTokens(line);
       for (let index = 0; index <= tokens.length - 5; index++) {
-        if (referencePhrases.has(tokens.slice(index, index + 5).join(" "))) return true;
+        if (cachedReferencePhrases.has(tokens.slice(index, index + 5).join(" "))) return true;
       }
       return false;
     });
@@ -1303,9 +1357,8 @@ function initInstallation() {
       "Give the whole poem a distinct human observation and a quiet surprise. Prefer precise sensory detail, particular objects, and meaningful actions over generic inspiration or abstract moralizing.",
       `The emotional direction is ${emotionName(poemEmotion).toLowerCase()} at intensity ${poemEmotionIntensity.toFixed(2)}: ${EMOTION_POEM_GUIDANCE[poemEmotion] ?? EMOTION_POEM_GUIDANCE.NEUTRAL}`,
       "Keep every image and the ending congruent with that direction. Before returning, remove obvious opposites (such as mourning imagery in a joyful poem or forced cheer in a sorrowful one). This guidance takes priority over any reference poem's mood.",
-      "Use the reference works only for broad themes or structure. Do not imitate an author's voice, quote, paraphrase, or reuse distinctive wording or imagery.",
-      `The complete poem will have five or six lines total: three opening lines followed by two or three continuation lines. For this request, return only ${isOpening ? "the three opening lines" : "the two or three continuation lines"}. Keep each line concise enough for one screen row (usually three to seven words); return one poetic line per newline with no title, labels, explanation, or markdown.`,
-      `Reference works and broad craft notes: ${JSON.stringify(poemReferenceNotes())}.`,
+      "Do not copy or imitate any reference poem.",
+      `Return only ${isOpening ? "exactly three" : "two or three"} concise original lines, three to seven words each, with no title or markdown.`,
       `Expression observed when this poem began: ${emotionName(poemEmotion).toLowerCase()} (intensity ${poemEmotionIntensity.toFixed(2)}).`,
       `Rolling facial and hand cues: ${JSON.stringify(cueSummary(participant))}.`
     ].join(" ");
@@ -1323,8 +1376,8 @@ function initInstallation() {
           model: selectedModel ?? defaultModel,
           prompt: attemptPrompt,
           stream: false,
-          keep_alive: "2m",
-          options: { num_predict: isOpening ? 72 : 88, num_ctx: 1024, num_thread: 2, temperature: 0.82 }
+          keep_alive: "30m",
+          options: { num_predict: isOpening ? 72 : 88, num_ctx: 1024, temperature: 0.82 }
         })
       });
       if (!response.ok) throw new Error(`Ollama returned ${response.status}`);
@@ -1387,21 +1440,15 @@ function initInstallation() {
   }
 
   function recordCueSample(participant, categories, center, hands) {
+    if (!(categories instanceof Map)) {
+      categories = new Map(categories.map((category) => [category.categoryName, category.score]));
+    }
     const openness = handOpenness(participant.hand?.landmarks) ?? 0;
     participant.smoothedHandOpenness += (openness - participant.smoothedHandOpenness) * 0.14;
     const distance = hands.length === 2
       ? Math.hypot(hands[0].center.x - hands[1].center.x, hands[0].center.y - hands[1].center.y)
       : 0;
-    const targetStretch = hands.length === 2 ? clamp((distance - 0.18) / 0.55, 0, 1) : 0.5;
-    participant.twoHandActive = hands.length === 2;
-    participant.twoHandStretch += (targetStretch - participant.twoHandStretch) * 0.22;
     const now = performance.now();
-    if (participant.currentTypeState &&
-        now - participant.lastHandStyleAt > 120 &&
-        (participant.poemStarted || participant.wordCount > 0)) {
-      participant.lastHandStyleAt = now;
-      styleAllPoemWords(participant);
-    }
     if (now - participant.lastCueSampleAt < 450) return;
     participant.lastCueSampleAt = now;
 
@@ -1523,8 +1570,8 @@ function initInstallation() {
         prompt: makeTypeRefinementPrompt(participant),
         format: typeRefinementSchema,
         stream: false,
-        keep_alive: "2m",
-        options: { num_predict: 160, num_ctx: 1024, num_thread: 2, temperature: 0.85 }
+        keep_alive: "30m",
+        options: { num_predict: 160, num_ctx: 1024, temperature: 0.85 }
       })
     });
     if (!response.ok) throw new Error(`Ollama returned ${response.status}`);
@@ -1574,12 +1621,12 @@ function initInstallation() {
     }
 
     const isGrabbedWord = participant.wordGrab?.item?.element === element;
-    if (participant.twoHandActive && (!participant.wordGrab || isGrabbedWord)) {
+    if (participant.twoHandActive && !isGrabbedWord) {
       const stretch = participant.twoHandStretch;
       state.width = 25 + stretch * 126;
-      state.scaleX = 0.72 + stretch * 0.6;
+      state.scaleX = 0.72 + stretch * 0.63;
       state.scaleY = 1.35 - stretch * 0.55;
-      state.tracking = -0.06 + stretch * 0.32;
+      state.tracking = -0.06 + stretch * 0.4;
     }
     return state;
   }
@@ -1594,19 +1641,7 @@ function initInstallation() {
         return `"wght" ${state.weight}, "wdth" ${state.width}, "slnt" ${state.slant}, "GRAD" ${state.grade}, "opsz" ${state.opsz}`;
       case "Bodoni Moda":
         return `"wght" ${state.weight}, "opsz" ${state.opsz}`;
-      case "Archivo":
-        return `"wght" ${state.weight}, "wdth" ${clamp(state.width, 62, 125)}`;
-      case "Climate Crisis":
-        return `"YEAR" ${Math.round(1979 + ((state.weight - 100) / 900) * 71)}`;
-      case "Kablammo":
-        return `"MORF" ${Math.round(state.soft * 0.6)}`;
       case "Space Grotesk":
-      case "Syne":
-      case "Playfair Display":
-      case "Cinzel":
-      case "JetBrains Mono":
-      case "IBM Plex Mono":
-      case "Cormorant Garamond":
         return `"wght" ${state.weight}`;
       default:
         return "normal";
@@ -1630,7 +1665,6 @@ function initInstallation() {
     element.style.fontStretch = `${state.width}%`;
     element.style.letterSpacing = `${state.tracking}em`;
     element.style.webkitTextStroke = `${state.stroke}px #ffffff`;
-    element.style.textShadow = "0 3px 22px rgb(0 0 0 / 78%)";
     element.style.fontVariationSettings = fontVariationString(state);
     element.style.setProperty("--type-scale-x", String(state.scaleX));
     element.style.setProperty("--type-scale-y", String(state.scaleY));
@@ -1639,13 +1673,46 @@ function initInstallation() {
     element.style.setProperty("--word-rotation", `${baseRotation + state.rotation}deg`);
   }
 
-  function stylePoemWord(item, participant) {
+  function lineCentersForParticipant(participant) {
+    const bounds = new Map();
+    for (const item of participant.wordItems) {
+      if (!Number.isFinite(item?.baseX) || !Number.isFinite(item?.baseWidth)) continue;
+      const lineStart = Number(item.element.dataset.poemLineStart || 0);
+      const lineBounds = bounds.get(lineStart) ?? {
+        left: item.baseX,
+        right: item.baseX + item.baseWidth
+      };
+      lineBounds.left = Math.min(lineBounds.left, item.baseX);
+      lineBounds.right = Math.max(lineBounds.right, item.baseX + item.baseWidth);
+      bounds.set(lineStart, lineBounds);
+    }
+    return new Map([...bounds].map(([lineStart, lineBounds]) => [
+      lineStart,
+      (lineBounds.left + lineBounds.right) / 2
+    ]));
+  }
+
+  function stylePoemWord(item, participant, lineCenters) {
     applyTypeStateToWord(item.element, item.typeState, participant);
+    if (!Number.isFinite(item.baseX) || !Number.isFinite(item.baseWidth)) return;
+
+    const lineStart = Number(item.element.dataset.poemLineStart || 0);
+    const lineCenter = lineCenters?.get(lineStart) ?? item.baseX + item.baseWidth / 2;
+    const canStretch = participant.twoHandActive &&
+      participant.wordGrab?.item !== item;
+    const stretchFactor = canStretch
+      ? (participant.twoHandStretch - 0.5) * 1.1
+      : 0;
+    const minShift = poemLeftMargin() - item.baseX;
+    const maxShift = window.innerWidth - poemLeftMargin() - item.baseX - item.baseWidth;
+    const stretchX = clamp((item.baseX + item.baseWidth / 2 - lineCenter) * stretchFactor, minShift, maxShift);
+    item.element.style.setProperty("--stretch-x", `${stretchX}px`);
   }
 
   function styleAllPoemWords(participant) {
+    const lineCenters = lineCentersForParticipant(participant);
     for (const item of participant.wordItems) {
-      if (item?.element) stylePoemWord(item, participant);
+      if (item?.element) stylePoemWord(item, participant, lineCenters);
     }
     participant.element.style.setProperty("--accent-hue", "0");
   }
@@ -1750,21 +1817,22 @@ function initInstallation() {
   async function refineTypography(participant, sessionId) {
     if (participant.refinementInFlight || participant.generationId !== sessionId) return;
     participant.refinementInFlight = true;
-    const controller = new AbortController();
-    participant.refinementController = controller;
-    let refinement;
-    try {
-      refinement = await requestTypeRefinement(participant, controller.signal);
-    } catch (error) {
-      if (error.name === "AbortError" || participant.generationId !== sessionId) return;
-      console.warn("Local typography refinement unavailable; applying a smooth fallback:", error);
-      refinement = fallbackTypeRefinement(participant);
-    } finally {
-      if (participant.refinementController === controller) {
-        participant.refinementInFlight = false;
-        participant.refinementController = undefined;
+    let refinement = fallbackTypeRefinement(participant);
+    if (USE_LLM_TYPOGRAPHY && ollamaReady) {
+      const controller = new AbortController();
+      participant.refinementController = controller;
+      try {
+        refinement = await requestTypeRefinement(participant, controller.signal);
+      } catch (error) {
+        if (error.name === "AbortError" || participant.generationId !== sessionId) return;
+        refinement = fallbackTypeRefinement(participant);
+      } finally {
+        if (participant.refinementController === controller) {
+          participant.refinementController = undefined;
+        }
       }
     }
+    participant.refinementInFlight = false;
     if (participant.generationId !== sessionId) return;
 
     const state = participant.currentTypeState;
@@ -1790,56 +1858,27 @@ function initInstallation() {
   function findNonOverlappingSlot(participant, reservedWidth, reservedHeight) {
     const leftMargin = poemLeftMargin();
     const rightLimit = window.innerWidth - leftMargin;
-    const topMargin = poemTopMargin();
-    const bottomLimit = window.innerHeight - 24;
     const wordGap = poemWordGap();
-
     const cursor = participant.lineCursor;
     let candidateX = cursor.x;
     let candidateY = cursor.y;
-    const currentLineHeight = participant.poemLineHeight;
 
-    for (let attempt = 0; attempt < 160; attempt++) {
-      if (candidateX > leftMargin && candidateX + reservedWidth > rightLimit) {
-        candidateX = leftMargin;
-        candidateY += currentLineHeight;
-      }
-
-      const candidateBox = {
-        left: candidateX,
-        top: candidateY,
-        right: candidateX + reservedWidth,
-        bottom: candidateY + reservedHeight
-      };
-
-      const collides = participant.placedBoxes.some((box) => boxesIntersect(candidateBox, box, 0));
-      if (!collides && candidateY + reservedHeight <= bottomLimit) {
-        participant.placedBoxes.push(candidateBox);
-        cursor.x = candidateX + reservedWidth + wordGap;
-        cursor.y = candidateY;
-        cursor.lineHeight = currentLineHeight;
-        return { x: candidateX, y: candidateY };
-      }
-
-      if (collides) {
-        candidateX += 48;
-      } else {
-        candidateY = topMargin;
-        candidateX += 32;
-      }
+    if (candidateX > leftMargin && candidateX + reservedWidth > rightLimit) {
+      candidateX = leftMargin;
+      candidateY += participant.poemLineHeight;
+      participant.lineCursor.y = candidateY;
     }
 
-    const lowestBottom = participant.placedBoxes.reduce((maxB, b) => Math.max(maxB, b.bottom), topMargin);
-    const fallbackBox = {
-      left: leftMargin,
-      top: lowestBottom + 24,
-      right: leftMargin + reservedWidth,
-      bottom: lowestBottom + 24 + reservedHeight
-    };
-    participant.placedBoxes.push(fallbackBox);
-    cursor.x = leftMargin + reservedWidth + wordGap;
-    cursor.y = fallbackBox.top;
-    return { x: fallbackBox.left, y: fallbackBox.top };
+    participant.placedBoxes.push({
+      left: candidateX,
+      top: candidateY,
+      right: candidateX + reservedWidth,
+      bottom: candidateY + reservedHeight
+    });
+    cursor.x = candidateX + reservedWidth + wordGap;
+    cursor.y = candidateY;
+    cursor.lineHeight = participant.poemLineHeight;
+    return { x: candidateX, y: candidateY };
   }
 
   function preparePoemLine(participant, index) {
@@ -1905,6 +1944,10 @@ function initInstallation() {
     element.style.left = `${Math.round(slot.x)}px`;
     element.style.top = `${Math.round(slot.y)}px`;
     element.style.visibility = "visible";
+    item.baseX = slot.x;
+    item.baseY = slot.y;
+    item.baseWidth = rawWidth;
+    stylePoemWord(item, participant, lineCentersForParticipant(participant));
 
     participant.wordCount = index + 1;
   }
@@ -1915,26 +1958,11 @@ function initInstallation() {
       participant.timer = setTimeout(() => {
         if (participant.generationId !== sessionId || !participant.writing || isSessionFinished) return;
         participant.timer = undefined;
-
-        const openingElement = participant.wordItems[0]?.element;
-        const openingTop = openingElement?.offsetTop ?? participant.lineCursor.y;
-        const scrollAmount = Math.min(participant.poemLineHeight, Math.max(0, openingTop - 16));
-        participant.wordItems.slice(0, participant.openingWordCount).forEach((item, index) => {
-          item.element.classList.add("is-scrolling-up");
-          item.element.style.setProperty("--scroll-y", `${-scrollAmount}px`);
-          const box = participant.placedBoxes[index];
-          if (box) {
-            box.top -= scrollAmount;
-            box.bottom -= scrollAmount;
-          }
-        });
-        participant.placedBoxes.splice(0, participant.openingWordCount);
-        const openingLineCount = participant.openingText.split(/\r?\n/).length;
-        participant.lineCursor.y =
-          openingTop - scrollAmount + openingLineCount * participant.poemLineHeight;
+        const metrics = poemLayoutMetrics();
+        participant.lineCursor.y = metrics.continuationTop;
         participant.lineCursor.x = poemLeftMargin();
         void beginSecondHalf(participant, sessionId);
-      }, OPENING_PAUSE_MS);
+      }, HALF_PAUSE_MS);
       return;
     }
 
@@ -1942,7 +1970,6 @@ function initInstallation() {
       participant.writing = false;
       participant.timer = undefined;
       updateControls();
-      updateSessionStatus();
       return;
     }
 
@@ -2019,20 +2046,17 @@ function initInstallation() {
     participant.poemWords = openingWords;
     participant.poemWordCount = openingWords.length;
     openingWords.forEach((_, index) => revealPoemWord(participant, index, true));
+
+    participant.continuationPromise = ollamaReady
+      ? requestPoemHalfWithTimeout(participant, sessionId, "continuation", openingText)
+      : Promise.resolve(participant.fallbackContinuation.split(/\r?\n/));
     scheduleNextWord(participant, sessionId);
   }
 
   async function beginSecondHalf(participant, sessionId) {
     let continuationLines;
     try {
-      continuationLines = ollamaReady
-        ? await requestPoemHalfWithTimeout(
-            participant,
-            sessionId,
-            "continuation",
-            participant.openingText
-          )
-        : participant.fallbackContinuation.split(/\r?\n/);
+      continuationLines = await participant.continuationPromise;
     } catch (error) {
       if (participant.generationId !== sessionId) return;
       console.error("Could not generate the poem continuation; using an original fallback:", error);
@@ -2043,6 +2067,18 @@ function initInstallation() {
     if (continuationLines.length < 2 || continuationLines.length > 3) {
       continuationLines = fallbackContinuationForParticipant(participant);
     }
+    const metrics = poemLayoutMetrics();
+    participant.poemLineHeight = Math.max(
+      42,
+      Math.floor((metrics.continuationBottom - metrics.continuationTop) / continuationLines.length)
+    );
+    participant.poemFontScale = Math.min(
+      participant.poemFontScale,
+      (participant.poemLineHeight - POEM_WORD_PADDING - 1) /
+        (TYPE_STATE_RANGES.fontSize[1] * TYPE_STATE_RANGES.scaleY[1] * 1.15)
+    );
+    participant.lineCursor.y = metrics.continuationTop;
+    participant.lineCursor.x = poemLeftMargin();
     const continuationWordLines = continuationLines.map(poemWordsFrom);
     if (continuationWordLines.some((words) => !words.length)) {
       throw new Error("Poem continuation did not contain any words");
@@ -2098,7 +2134,6 @@ function initInstallation() {
 
     void beginPoem(participant, participant.generationId);
     updateControls();
-    updateSessionStatus();
   }
 
   async function startWritingAll() {
@@ -2130,6 +2165,18 @@ function initInstallation() {
     wordOverlapSince.clear();
     mergedWordPairs.clear();
     lastCollisionTime = 0;
+    for (const hold of handHoldState) {
+      hold.gesture = null;
+      hold.startTime = 0;
+      hold.lastSeenTime = 0;
+      hold.triggered = false;
+      hold.isPinching = false;
+      hold.lastReleaseTime = 0;
+    }
+    doubleThumbStartTime = 0;
+    doubleThumbLastSeenTime = 0;
+    doubleThumbTriggered = false;
+    doubleThumbLastCenters = [];
     updateControls();
   }
 
@@ -2171,15 +2218,44 @@ function initInstallation() {
     if (isSessionFinished) return;
     const now = performance.now();
 
-    const bothThumbsUp = hands.length === 2 &&
-      hands[0].gesture === "Thumb_Up" &&
-      hands[1].gesture === "Thumb_Up" &&
-      participants.some((participant) => participant.poemStarted);
+    const hasContent = participants.some((participant) =>
+      participant.poemStarted || participant.wordCount > 0
+    ) || keepsakes.length > 0;
+    const distinctHands = hands.length === 2 &&
+      Math.hypot(
+        hands[0].center.x - hands[1].center.x,
+        hands[0].center.y - hands[1].center.y
+      ) > 0.08;
+    const rawBothThumbsUp = hands.length === 2 &&
+      hasContent &&
+      distinctHands &&
+      isThumbUpGesture(hands[0]) &&
+      isThumbUpGesture(hands[1]);
 
-    if (bothThumbsUp) {
+    if (doubleThumbStartTime > 0 &&
+        now - doubleThumbLastSeenTime > 450) {
+      doubleThumbStartTime = 0;
+      doubleThumbLastSeenTime = 0;
+      doubleThumbTriggered = false;
+      doubleThumbLastCenters = [];
+    }
+
+    if (rawBothThumbsUp) {
+      doubleThumbLastSeenTime = now;
       if (doubleThumbStartTime === 0) {
         doubleThumbStartTime = now;
         doubleThumbTriggered = false;
+      }
+      doubleThumbLastCenters = hands.slice(0, 2).map((hand) => hand.center);
+    }
+
+    if (doubleThumbStartTime > 0 &&
+        now - doubleThumbLastSeenTime <= 450) {
+      for (let i = 0; i < 2; i++) {
+        handHoldState[i].gesture = null;
+        handHoldState[i].triggered = false;
+        handHoldState[i].startTime = 0;
+        handHoldState[i].lastSeenTime = 0;
       }
       const progress = Math.min(1, (now - doubleThumbStartTime) / JUDGE_HOLD_MS);
 
@@ -2187,24 +2263,25 @@ function initInstallation() {
         const cursor = handCursors[i];
         if (!cursor) continue;
         cursor.hidden = false;
-        cursor.style.left = `${hands[i].center.x * 100}%`;
-        cursor.style.top = `${hands[i].center.y * 100}%`;
-        cursor.querySelector(".hand-badge").textContent = "";
+        const center = doubleThumbLastCenters[i];
+        if (center) {
+          cursor.style.left = `${center.x * 100}%`;
+          cursor.style.top = `${center.y * 100}%`;
+        }
         const hue = 0;
         cursor.style.setProperty("--cursor-hue", String(hue));
         const ringFill = cursor.querySelector(".progress-ring-fill");
-        ringFill.style.stroke = `hsl(${hue} 0% 74%)`;
-        ringFill.style.strokeDashoffset = RING_CIRCUMFERENCE * (1 - progress);
+        if (ringFill) {
+          ringFill.style.stroke = "#ffffff";
+          ringFill.style.strokeDashoffset = RING_CIRCUMFERENCE * (1 - progress);
+        }
       }
 
       if (progress >= 1 && !doubleThumbTriggered) {
         doubleThumbTriggered = true;
-        finishInteraction();
+        void finishInteraction();
       }
       return;
-    } else {
-      doubleThumbStartTime = 0;
-      doubleThumbTriggered = false;
     }
 
     for (let i = 0; i < 2; i++) updatePinchState(hands[i], i, now);
@@ -2250,24 +2327,25 @@ function initInstallation() {
         cursor.style.setProperty("--cursor-hue", String(hue));
       }
 
-      const badge = cursor?.querySelector(".hand-badge");
       const ringFill = cursor?.querySelector(".progress-ring-fill");
 
       const openness = handOpenness(hand.landmarks) ?? 0;
+      const thumbUp = isThumbUpGesture(hand);
       const isPalmOpen =
         !pinching &&
         !isClosedFist(hand.landmarks) &&
-        hand.gesture !== "Thumb_Up" &&
+        !thumbUp &&
         (hand.gesture === "Open_Palm" || openness > 0.72);
 
       const effectiveGesture = pinching
         ? "Pinch"
         : isPalmOpen
           ? "Open_Palm"
-          : hand.gesture;
+          : thumbUp
+            ? "Thumb_Up"
+            : hand.gesture;
 
       if (pinching) {
-        if (badge) badge.textContent = "";
         if (ringFill) ringFill.style.strokeDashoffset = RING_CIRCUMFERENCE;
         hold.gesture = null;
 
@@ -2384,7 +2462,6 @@ function initInstallation() {
         if (ringFill) ringFill.style.strokeDashoffset = RING_CIRCUMFERENCE * (1 - progress);
 
         if (effectiveGesture === "Thumb_Up") {
-          if (badge) badge.textContent = "";
           if (ringFill) ringFill.style.stroke = "hsl(0 0% 74%)";
         }
 
@@ -2401,7 +2478,6 @@ function initInstallation() {
         hold.gesture = null;
         hold.triggered = false;
         if (ringFill) ringFill.style.strokeDashoffset = RING_CIRCUMFERENCE;
-        if (badge) badge.textContent = "";
       }
     }
   }
@@ -2458,6 +2534,11 @@ function initInstallation() {
 
   async function setupAI() {
     try {
+      await Promise.allSettled(
+        Object.keys(typefaceStacks).map((family) =>
+          document.fonts.load('400 48px "' + family + '"')
+        )
+      );
       const vision = await FilesetResolver.forVisionTasks(
         "/mediapipe/wasm"
       );
@@ -2481,7 +2562,10 @@ function initInstallation() {
           delegate: "GPU"
         },
         runningMode: "VIDEO",
-        numHands: 2
+        numHands: 2,
+        minHandDetectionConfidence: 0.45,
+        minHandPresenceConfidence: 0.45,
+        minTrackingConfidence: 0.45
       });
 
       modelsReady = true;
@@ -2496,7 +2580,10 @@ function initInstallation() {
 
   async function startCamera() {
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ video: true });
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30, max: 30 } },
+        audio: false
+      });
       video.srcObject = stream;
       video.addEventListener("loadeddata", predictWebcam, { once: true });
     } catch (error) {
@@ -2507,57 +2594,94 @@ function initInstallation() {
 
   function predictWebcam() {
     const nowInMs = performance.now();
-    if (video.currentTime !== lastVideoTime &&
-        nowInMs - lastFaceTrackingAt >= FACE_TRACKING_INTERVAL_MS) {
+    if (video.currentTime !== lastVideoTime) {
       lastVideoTime = video.currentTime;
-      lastFaceTrackingAt = nowInMs;
-      const faceResults = faceLandmarker.detectForVideo(video, nowInMs);
-      const gestureResults = gestureRecognizer.recognizeForVideo(video, nowInMs);
+      let faces = [];
 
-      const faces = faceResults.faceLandmarks.slice(0, 1).map((landmarks, index) => ({
-        landmarks,
-        blendshapes: faceResults.faceBlendshapes[index]?.categories ?? [],
-        center: faceCenter(landmarks)
-      }));
-      assignFaceParticipants(faces);
+      if (nowInMs - lastFaceTrackingAt >= 180) {
+        lastFaceTrackingAt = nowInMs;
+        const faceResults = faceLandmarker.detectForVideo(video, nowInMs);
+        faces = faceResults.faceLandmarks.slice(0, 1).map((landmarks, index) => ({
+          landmarks,
+          blendshapes: faceResults.faceBlendshapes[index]?.categories ?? [],
+          center: faceCenter(landmarks)
+        }));
+        assignFaceParticipants(faces);
 
-      faces.forEach((face) => {
-        face.participant.hasFace = true;
-        face.participant.landmarks = face.landmarks;
-        face.participant.trackCenter = face.center;
-        Object.assign(
-          face.participant,
-          detectEmotion(face.blendshapes, face.participant.emotionScores)
-        );
-        face.participant.element.hidden = false;
-      });
+        faces.forEach((face) => {
+          face.participant.hasFace = true;
+          face.participant.landmarks = face.landmarks;
+          face.participant.trackCenter = face.center;
+          Object.assign(
+            face.participant,
+            detectEmotion(face.blendshapes, face.participant.emotionScores)
+          );
+          face.participant.element.hidden = false;
+        });
 
-      const visibleParticipants = new Set(faces.map((face) => face.participant));
-      for (const participant of participants) {
-        if (!visibleParticipants.has(participant)) {
-          participant.hasFace = false;
-          participant.landmarks = null;
-          participant.element.hidden = participant.wordCount === 0;
+        const visibleParticipants = new Set(faces.map((face) => face.participant));
+        for (const participant of participants) {
+          if (!visibleParticipants.has(participant)) {
+            participant.hasFace = false;
+            participant.landmarks = null;
+            participant.element.hidden = participant.wordCount === 0;
+          }
         }
       }
 
-      const detectedHands = matchHandsToFaces(gestureResults, faces);
-      for (const face of faces) {
-        recordCueSample(face.participant, face.blendshapes, face.center, detectedHands);
+      if (nowInMs - lastGestureTrackingAt >= 35) {
+        lastGestureTrackingAt = nowInMs;
+        const gestureResults = gestureRecognizer.recognizeForVideo(video, nowInMs);
+        const detectedHands = matchHandsToFaces(gestureResults, faces.length
+          ? faces
+          : participants.filter((participant) => participant.trackCenter).map((participant) => ({
+              participant,
+              center: participant.trackCenter,
+              landmarks: participant.landmarks,
+              blendshapes: []
+            })));
+        const hasTwoHands = detectedHands.length === 2;
+        const handDistance = hasTwoHands
+          ? Math.hypot(
+              detectedHands[0].center.x - detectedHands[1].center.x,
+              detectedHands[0].center.y - detectedHands[1].center.y
+            )
+          : 0;
+        const targetStretch = hasTwoHands
+          ? clamp((handDistance - 0.18) / 0.55, 0, 1)
+          : 0.5;
+        for (const participant of participants) {
+          if (!participant.poemStarted && participant.wordCount === 0) continue;
+          participant.twoHandStretch +=
+            (targetStretch - participant.twoHandStretch) * 0.28;
+          participant.twoHandActive = hasTwoHands ||
+            Math.abs(participant.twoHandStretch - 0.5) > 0.012;
+          if (participant.wordCount > 0) {
+            participant.lastHandStyleAt = nowInMs;
+            styleAllPoemWords(participant);
+          }
+        }
+        for (const face of faces) {
+          recordCueSample(face.participant, face.blendshapes, face.center, detectedHands);
+        }
+        drawHandSkeletons(detectedHands);
+        updateHandCursorAndGestures(detectedHands);
       }
-      drawHandSkeletons(detectedHands);
-      updateHandCursorAndGestures(detectedHands);
 
       for (const participant of participants) {
         const hand = participant.hand;
         participant.hasHand = Boolean(hand);
-        if (!participant.element.hidden && participant.wordCount > 0) {
+        if (!participant.element.hidden && participant.wordCount > 0 &&
+            nowInMs - participant.lastHandStyleAt >= 90) {
+          participant.lastHandStyleAt = nowInMs;
           styleAllPoemWords(participant);
         }
       }
-
-      resolveWordMerges();
-      resolveAllCollisions();
+      if (nowInMs - lastCollisionTime >= 100) {
+        lastCollisionTime = nowInMs;
+        resolveWordMerges();
+        resolveAllCollisions();
+      }
       for (const participant of participants) participant.hand = undefined;
       updateLiveReadout();
       updateControls();
@@ -2575,7 +2699,16 @@ function initInstallation() {
   });
 
   if (openingStartButton) openingStartButton.addEventListener("click", startWritingAll);
-  if (finaleRestartButton) finaleRestartButton.addEventListener("click", restartInteraction);
+
+  const logoImage = document.querySelector(".brand-logo img");
+  if (logoImage) {
+    if (logoImage.complete) updateHeaderHeight();
+    logoImage.addEventListener("load", updateHeaderHeight);
+  }
+  window.addEventListener("resize", () => {
+    updateHeaderHeight();
+    reflowExistingWords();
+  });
 
   setupAI();
 }
