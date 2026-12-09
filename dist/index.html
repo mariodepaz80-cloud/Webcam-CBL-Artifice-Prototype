@@ -10,8 +10,8 @@
       content="default-src 'self'; connect-src 'self' ws://localhost:* https://data.id.tue.nl; font-src 'self'; img-src 'self' blob:; media-src 'self' blob:; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; worker-src 'self' blob:; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'"
     />
     <title>.typomo — A Living Poem</title>
-    <script type="module" crossorigin src="/assets/index-B4_eZF-R.js"></script>
-    <link rel="stylesheet" crossorigin href="/assets/index-BTpfUkNL.css">
+    <script type="module" crossorigin src="/assets/index-BTZoEb77.js"></script>
+    <link rel="stylesheet" crossorigin href="/assets/index-CPfUg1KB.css">
   </head>
   <body>
     <main id="stage" aria-label="Interactive living poem">
@@ -21,6 +21,17 @@
 
       <!-- Expressive hand-tracking overlay. -->
       <canvas id="hand-skeleton-canvas" aria-hidden="true"></canvas>
+
+      <div id="cv-focus-box" class="cv-focus-box" aria-hidden="true" hidden>
+        <span class="cv-corner tl"></span>
+        <span class="cv-corner tr"></span>
+        <span class="cv-corner bl"></span>
+        <span class="cv-corner br"></span>
+        <div class="cv-focus-tag">
+          <span class="cv-focus-dot"></span>
+          <span id="cv-focus-label">ATTN · TOKEN 01</span>
+        </div>
+      </div>
 
       <!-- Welcome Screen -->
       <section id="opening-overlay" class="opening-overlay" aria-label="Poem opening">

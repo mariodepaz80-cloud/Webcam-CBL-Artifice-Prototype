@@ -23,6 +23,8 @@ function initInstallation() {
   const video = document.getElementById("webcam");
   const skeletonCanvas = document.getElementById("hand-skeleton-canvas");
   const skeletonCtx = skeletonCanvas ? skeletonCanvas.getContext("2d") : null;
+  const cvFocusBox = document.getElementById("cv-focus-box");
+  const cvFocusLabel = document.getElementById("cv-focus-label");
   const USE_LLM_TYPOGRAPHY = false;
   const AUTO_RETURN_MS = 0;
   const defaultModel = import.meta.env.VITE_OLLAMA_MODEL || "qwen3:3b";
@@ -246,6 +248,7 @@ function initInstallation() {
       updateParticipantPoemLayout(participant);
       styleAllPoemWords(participant);
     }
+    syncCvFocusBoxPosition();
   }
 
   function poemLineFontScale(words, participant, isOpening) {
@@ -337,6 +340,7 @@ function initInstallation() {
       refinementInFlight: false,
       poemStarted: false,
       timer: undefined,
+      cvFocusTimer: undefined,
       controller: undefined,
       generationId: 0,
       error: undefined
@@ -368,9 +372,92 @@ function initInstallation() {
   let selectedModel;
   let ollamaReady = false;
   let lastCollisionTime = 0;
+  let lastCvSyncAt = 0;
+  let cvFocusTarget = null;
 
   function emotionName(emotion) {
     return emotion.replaceAll("_", " ");
+  }
+
+  function clearCvFocusBox() {
+    cvFocusTarget = null;
+    if (cvFocusBox) cvFocusBox.hidden = true;
+  }
+
+  function updateCvFocusBox(participant, targetItems, labelText, durationMs = 0) {
+    if (!cvFocusBox || !cvFocusLabel || stage.classList.contains("is-finished")) return;
+    if (participant?.cvFocusTimer) {
+      clearTimeout(participant.cvFocusTimer);
+      participant.cvFocusTimer = undefined;
+    }
+
+    const items = targetItems.filter((item) => item?.element?.isConnected);
+    if (!items.length) {
+      clearCvFocusBox();
+      return;
+    }
+
+    cvFocusTarget = {
+      participant,
+      items,
+      label: labelText,
+      expiresAt: durationMs > 0 ? performance.now() + durationMs : 0
+    };
+    cvFocusLabel.textContent = labelText;
+    cvFocusBox.hidden = false;
+    syncCvFocusBoxPosition();
+  }
+
+  function syncCvFocusBoxPosition(now = performance.now()) {
+    if (!cvFocusBox || !cvFocusTarget || stage.classList.contains("is-finished")) {
+      if (cvFocusBox) cvFocusBox.hidden = true;
+      return;
+    }
+    if (cvFocusTarget.expiresAt && now >= cvFocusTarget.expiresAt) {
+      clearCvFocusBox();
+      return;
+    }
+
+    const rects = cvFocusTarget.items
+      .filter((item) => item.element.isConnected)
+      .map((item) => item.element.getBoundingClientRect())
+      .filter((rect) => rect.width > 0 && rect.height > 0);
+    if (!rects.length || !document.querySelector(".typed-word")) {
+      clearCvFocusBox();
+      return;
+    }
+
+    const viewportWidth = document.documentElement.clientWidth || window.innerWidth;
+    const viewportHeight = document.documentElement.clientHeight || window.innerHeight;
+    const left = Math.max(0, Math.min(
+      viewportWidth,
+      Math.min(...rects.map((rect) => rect.left)) - 8
+    ));
+    const top = Math.max(0, Math.min(
+      viewportHeight,
+      Math.min(...rects.map((rect) => rect.top)) - 6
+    ));
+    const right = Math.max(0, Math.min(
+      viewportWidth,
+      Math.max(...rects.map((rect) => rect.right)) + 8
+    ));
+    const bottom = Math.max(0, Math.min(
+      viewportHeight,
+      Math.max(...rects.map((rect) => rect.bottom)) + 6
+    ));
+    cvFocusBox.style.left = `${left}px`;
+    cvFocusBox.style.top = `${top}px`;
+    cvFocusBox.style.width = `${Math.max(0, right - left)}px`;
+    cvFocusBox.style.height = `${Math.max(0, bottom - top)}px`;
+    cvFocusBox.hidden = false;
+    const tag = cvFocusBox.querySelector(".cv-focus-tag");
+    if (tag) {
+      cvFocusBox.style.setProperty("--cv-tag-x", "0px");
+      cvFocusBox.classList.toggle("cv-tag-below", top < tag.offsetHeight + 6);
+      const tagRect = tag.getBoundingClientRect();
+      const tagOffsetX = Math.max(-tagRect.left, Math.min(0, viewportWidth - tagRect.right));
+      cvFocusBox.style.setProperty("--cv-tag-x", `${tagOffsetX}px`);
+    }
   }
 
   function categoryScore(categories, name) {
@@ -864,6 +951,8 @@ function initInstallation() {
 
     for (const p of participants) {
       if (p.timer) clearTimeout(p.timer);
+      if (p.cvFocusTimer) clearTimeout(p.cvFocusTimer);
+      p.cvFocusTimer = undefined;
       p.controller?.abort();
       p.refinementController?.abort();
       p.generationId += 1;
@@ -875,6 +964,7 @@ function initInstallation() {
     }
 
     stage.classList.add("is-finished");
+    clearCvFocusBox();
     if (finaleOverlay) finaleOverlay.hidden = false;
     if (poemQrCanvas) poemQrCanvas.hidden = false;
     updateControls();
@@ -897,7 +987,9 @@ function initInstallation() {
     participant.controller?.abort();
     participant.refinementController?.abort();
     if (participant.timer) clearTimeout(participant.timer);
+    if (participant.cvFocusTimer) clearTimeout(participant.cvFocusTimer);
     participant.timer = undefined;
+    participant.cvFocusTimer = undefined;
     participant.contentElement.replaceChildren();
     participant.wordCount = 0;
     participant.poemEmotion = undefined;
@@ -1781,6 +1873,10 @@ function initInstallation() {
       item.element.classList.add("is-merged");
     }
 
+    const owner = participants.find((participant) =>
+      participant.wordItems.includes(first) || participant.wordItems.includes(second)
+    );
+    updateCvFocusBox(owner, [first, second], "SYNTH · MERGE", 1200);
     return true;
   }
 
@@ -1844,6 +1940,14 @@ function initInstallation() {
     if (familyChanged) state.family = refinement.family;
 
     participant.refinementStep += 1;
+    const focusedItem = participant.wordItems[participant.wordCount - 1];
+    if (focusedItem) {
+      updateCvFocusBox(
+        participant,
+        [focusedItem],
+        `SCULPT · ${state.family.toUpperCase()} · W${Math.round(state.weight)}`
+      );
+    }
   }
 
   function boxesIntersect(a, b, margin = 26) {
@@ -1950,6 +2054,10 @@ function initInstallation() {
     stylePoemWord(item, participant, lineCentersForParticipant(participant));
 
     participant.wordCount = index + 1;
+    const focusLabel = isOpeningHalf
+      ? `SEED · TOK ${String(index + 1).padStart(2, "0")}`
+      : `SCULPT · ${typeState.family.toUpperCase()} · W${Math.round(typeState.weight)}`;
+    updateCvFocusBox(participant, [item], focusLabel);
   }
 
   function scheduleNextWord(participant, sessionId, immediate = false) {
@@ -1980,10 +2088,29 @@ function initInstallation() {
       ? SECOND_HALF_INTERVAL_MAX_MS
       : WORD_INTERVAL_MAX_MS;
     const delay = immediate ? 0 : intervalMin + Math.random() * (intervalMax - intervalMin);
+    if (participant.cvFocusTimer) clearTimeout(participant.cvFocusTimer);
+    participant.cvFocusTimer = undefined;
+    if (delay > 0 && participant.wordCount > 0) {
+      participant.cvFocusTimer = setTimeout(() => {
+        participant.cvFocusTimer = undefined;
+        if (participant.generationId !== sessionId || !participant.writing || isSessionFinished) return;
+        const motifItems = participant.wordItems.filter(Boolean).slice(-3);
+        const motif = motifItems.map((item) => item.element.textContent).join(" ");
+        if (motif) {
+          updateCvFocusBox(
+            participant,
+            motifItems,
+            `ATTN · "${motif}" · ${emotionName(participant.emotion)}`
+          );
+        }
+      }, Math.round(delay * 0.55));
+    }
     participant.timer = setTimeout(async () => {
       if (participant.generationId !== sessionId || !participant.writing) return;
+      if (participant.cvFocusTimer) clearTimeout(participant.cvFocusTimer);
+      participant.cvFocusTimer = undefined;
       void refineTypography(participant, sessionId);
-      revealPoemWord(participant, participant.wordCount);
+      revealPoemWord(participant, participant.wordCount, false);
       scheduleNextWord(participant, sessionId);
     }, delay);
   }
@@ -2154,6 +2281,7 @@ function initInstallation() {
 
   function clearAll() {
     isStarting = false;
+    clearCvFocusBox();
     if (openingOverlay) openingOverlay.hidden = false;
     if (keepsakeLayer) keepsakeLayer.replaceChildren();
     keepsakes.length = 0;
@@ -2379,6 +2507,11 @@ function initInstallation() {
 
         if (wordOwner?.wordGrab) {
           const grab = wordOwner.wordGrab;
+          updateCvFocusBox(
+            wordOwner,
+            [grab.item],
+            `PROBE · "${grab.element.textContent}" · ${Math.round(grab.item.typeState.weight)}WGHT`
+          );
           const x = activePoint.x * window.innerWidth;
           const y = activePoint.y * window.innerHeight;
           const deltaX = x - grab.lastX;
@@ -2594,6 +2727,10 @@ function initInstallation() {
 
   function predictWebcam() {
     const nowInMs = performance.now();
+    if (nowInMs - lastCvSyncAt >= 60) {
+      lastCvSyncAt = nowInMs;
+      syncCvFocusBoxPosition(nowInMs);
+    }
     if (video.currentTime !== lastVideoTime) {
       lastVideoTime = video.currentTime;
       let faces = [];

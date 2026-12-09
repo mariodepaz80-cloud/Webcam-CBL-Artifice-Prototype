@@ -168,6 +168,87 @@ video {
 .typed-word.is-grabbed { z-index: 2; cursor: grabbing; }
 .typed-word.is-merged { z-index: 3; animation: mergePulse 260ms ease-out both; }
 
+.cv-focus-box {
+  position: fixed;
+  z-index: 25;
+  pointer-events: none;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  background: rgba(255, 255, 255, 0.03);
+  opacity: 1;
+  transition:
+    left 0.32s cubic-bezier(0.22, 1, 0.36, 1),
+    top 0.32s cubic-bezier(0.22, 1, 0.36, 1),
+    width 0.32s cubic-bezier(0.22, 1, 0.36, 1),
+    height 0.32s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.25s ease;
+}
+
+.cv-focus-box[hidden],
+#stage.is-finished .cv-focus-box {
+  display: none !important;
+}
+
+.cv-corner {
+  position: absolute;
+  width: 8px;
+  height: 8px;
+  border-color: #ffffff;
+  border-style: solid;
+  border-width: 0;
+}
+
+.cv-corner.tl { top: -1px; left: -1px; border-top-width: 1.5px; border-left-width: 1.5px; }
+.cv-corner.tr { top: -1px; right: -1px; border-top-width: 1.5px; border-right-width: 1.5px; }
+.cv-corner.bl { bottom: -1px; left: -1px; border-bottom-width: 1.5px; border-left-width: 1.5px; }
+.cv-corner.br { right: -1px; bottom: -1px; border-right-width: 1.5px; border-bottom-width: 1.5px; }
+
+.cv-focus-tag {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-width: min(80vw, 420px);
+  padding: 5px 8px;
+  transform: translateX(var(--cv-tag-x, 0px)) translateY(-100%) translateY(-4px);
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  border-radius: 2px;
+  background: rgba(10, 10, 10, 0.82);
+  color: #ffffff;
+  font-family: "Space Grotesk Variable", monospace;
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  line-height: 1.2;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.cv-focus-tag > span:last-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cv-focus-box.cv-tag-below .cv-focus-tag {
+  transform: translateX(var(--cv-tag-x, 0px)) translateY(4px);
+}
+
+.cv-focus-dot {
+  flex: 0 0 5px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #ffffff;
+  animation: cvFocusPulse 1.2s ease-in-out infinite;
+}
+
+@keyframes cvFocusPulse {
+  0%, 100% { opacity: 0.45; }
+  50% { opacity: 1; }
+}
+
 @keyframes mergePulse {
   0%, 100% { opacity: 1; }
   45% { opacity: 1; transform: scale(1.035); }
