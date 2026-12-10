@@ -161,7 +161,7 @@ video {
   color: #ffffff;
   mix-blend-mode: normal;
   filter: none;
-  text-shadow: none;
+  text-shadow: 0 2px 4px rgb(0 0 0 / 42%);
 }
 
 .typed-word.is-family-shifting { opacity: 1; }

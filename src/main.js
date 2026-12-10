@@ -50,7 +50,7 @@ function initInstallation() {
   const HALF_PAUSE_MS = 1800;
   let headerHeight = 72;
   const MAX_POEM_LINE_HEIGHT = 128;
-  const MAX_POEM_LINES = 6;
+  const MAX_POEM_LINES = 8;
   const MAX_POEM_WORDS_PER_LINE = 12;
   const POEM_WORD_PADDING = 8;
   const FACE_TRACKING_INTERVAL_MS = 1000 / 12;
@@ -145,6 +145,8 @@ function initInstallation() {
   const PINCH_GRAB_THRESHOLD = 0.048;
   const PINCH_RELEASE_THRESHOLD = 0.074;
   const PINCH_COOLDOWN_MS = 300;
+  const PINCH_CONFIRM_FRAMES = 3;
+  const PINCH_RELEASE_FRAMES = 2;
   const RING_CIRCUMFERENCE = 2 * Math.PI * 26;
 
   const HAND_CONNECTIONS = [
@@ -191,7 +193,7 @@ function initInstallation() {
   };
 
   function poemTopMargin() {
-    return Math.round(headerHeight + 16);
+    return Math.round(headerHeight + 8);
   }
 
   function poemLeftMargin() {
@@ -205,14 +207,14 @@ function initInstallation() {
     const openingTop = poemTopMargin();
     const openingBottom = height * 0.5;
     const continuationBottom = height - (parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--frame-inset")) || 24);
-    const lineHeight = Math.max(42, Math.floor((openingBottom - openingTop) / 3));
+    const lineHeight = Math.max(42, Math.floor((openingBottom - openingTop) / 4));
     const maxWordHeight = TYPE_STATE_RANGES.fontSize[1] * TYPE_STATE_RANGES.scaleY[1] * 1.15;
     return {
       lineHeight,
       fontScale: Math.max(0.001, (lineHeight - POEM_WORD_PADDING - 1) / maxWordHeight),
       openingTop,
       openingBottom,
-      continuationTop: height * 0.5 + 12,
+      continuationTop: height * 0.5 + 4,
       continuationBottom
     };
   }
@@ -253,7 +255,7 @@ function initInstallation() {
     syncCvFocusBoxPosition();
   }
 
-  function poemLineFontScale(words, participant, isOpening) {
+  function poemLineFontScale(words, participant, isOpening, indent = 0) {
     if (!words.length) return 1;
     const state = participant.currentTypeState;
     const measureSize = Math.max(1, Math.round(
@@ -268,7 +270,8 @@ function initInstallation() {
       return width + measured + tracking;
     }, 0);
     const leftMargin = poemLeftMargin();
-    const availableWidth = window.innerWidth - leftMargin * 2;
+    const indentWidth = indent * 28;
+    const availableWidth = window.innerWidth - leftMargin * 2 - indentWidth;
     const wordGap = poemWordGap();
     const gapWidth = Math.max(0, words.length - 1) * wordGap;
     const safetyFactor = isOpening ? 1.25 : 1.45;
@@ -279,6 +282,20 @@ function initInstallation() {
     const maxScaleByHeight = participant.poemLineHeight /
       Math.max(1, measureSize * TYPE_STATE_RANGES.scaleY[1] * 1.15);
     return Math.max(0.001, Math.min(maxScaleByHeight * 1.08, widthScale));
+  }
+
+  function poemLineTextWidth(words, participant, lineScale) {
+    if (!words.length) return 0;
+    const state = participant.currentTypeState;
+    const fontSize = state.fontSize * participant.poemFontScale * lineScale;
+    const family = typefaceStacks[state.family] || typefaceStacks["Roboto Flex"];
+    poemMeasureContext.font = `${Math.round(state.weight)} ${fontSize}px ${family}`;
+    const textWidth = words.reduce((width, word) => {
+      const measured = poemMeasureContext.measureText(word).width;
+      const tracking = Math.max(0, state.tracking) * fontSize * word.length;
+      return width + measured + tracking;
+    }, 0);
+    return textWidth;
   }
 
   function lineStartForWord(participant, index) {
@@ -325,6 +342,7 @@ function initInstallation() {
       poemWordCount: 0,
       poemLineStarts: new Set(),
       poemLineScales: new Map(),
+      poemLineIndents: new Map(),
       openingWordCount: 0,
       openingText: "",
       fallbackContinuation: "",
@@ -356,8 +374,8 @@ function initInstallation() {
   let nextWordId = 0;
 
   const handHoldState = [
-    { gesture: null, startTime: 0, lastSeenTime: 0, triggered: false, isPinching: false, lastReleaseTime: 0 },
-    { gesture: null, startTime: 0, lastSeenTime: 0, triggered: false, isPinching: false, lastReleaseTime: 0 }
+    { gesture: null, startTime: 0, lastSeenTime: 0, triggered: false, isPinching: false, pinchFrames: 0, releaseFrames: 0, lastReleaseTime: 0 },
+    { gesture: null, startTime: 0, lastSeenTime: 0, triggered: false, isPinching: false, pinchFrames: 0, releaseFrames: 0, lastReleaseTime: 0 }
   ];
 
   let doubleThumbStartTime = 0;
@@ -527,6 +545,8 @@ function initInstallation() {
     const hold = handHoldState[slotIndex];
     if (!hand || !hand.landmarks || hand.landmarks.length < 21) {
       hold.isPinching = false;
+      hold.pinchFrames = 0;
+      hold.releaseFrames = 0;
       return false;
     }
     if (now - hold.lastReleaseTime < PINCH_COOLDOWN_MS) {
@@ -540,11 +560,26 @@ function initInstallation() {
 
     if (hold.isPinching) {
       if (pinchDist > PINCH_RELEASE_THRESHOLD) {
+        hold.releaseFrames += 1;
+      } else {
+        hold.releaseFrames = 0;
+      }
+      if (hold.releaseFrames >= PINCH_RELEASE_FRAMES) {
         hold.isPinching = false;
+        hold.pinchFrames = 0;
+        hold.releaseFrames = 0;
         hold.lastReleaseTime = now;
       }
     } else if (pinchDist < PINCH_GRAB_THRESHOLD) {
-      hold.isPinching = true;
+      hold.pinchFrames += 1;
+      hold.releaseFrames = 0;
+      if (hold.pinchFrames >= PINCH_CONFIRM_FRAMES) {
+        hold.isPinching = true;
+        hold.pinchFrames = 0;
+      }
+    } else {
+      hold.pinchFrames = 0;
+      hold.releaseFrames = 0;
     }
 
     return hold.isPinching;
@@ -1136,40 +1171,54 @@ function initInstallation() {
   }
 
   async function checkOllama() {
-    const model = defaultModel;
+    const configuredModel = defaultModel;
 
     try {
       const response = await fetch("/api/ollama/api/tags");
       if (!response.ok) throw new Error(`Ollama returned ${response.status}`);
 
       const { models = [] } = await response.json();
-      const installedModel = models.find((entry) =>
-        entry.name === model || entry.name.startsWith(`${model}:`)
-      );
+      const installedModel =
+        models.find((entry) => entry.name === configuredModel) ??
+        models.find((entry) =>
+          entry.name.startsWith(`${configuredModel}:`) &&
+          entry.capabilities?.includes("completion")
+        ) ??
+        models.find((entry) =>
+          entry.capabilities?.includes("completion") &&
+          !entry.capabilities?.includes("vision")
+        ) ??
+        models.find((entry) => entry.capabilities?.includes("completion"));
       if (!installedModel) {
         selectedModel = undefined;
         return false;
       }
 
       selectedModel = installedModel.name;
-      try {
-        await fetch("/api/ollama/api/generate", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            model: selectedModel,
-            prompt: "Ready.",
-            stream: false,
-            keep_alive: "30m",
-            options: { num_predict: 1, num_ctx: 128, temperature: 0 }
-          })
-        });
-      } catch (error) {
-        console.warn("Ollama warm-up failed:", error);
+      if (selectedModel !== configuredModel) {
+        console.info(`Configured Ollama model "${configuredModel}" is unavailable; using "${selectedModel}".`);
       }
+
+      const warmupResponse = await fetch("/api/ollama/api/generate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          model: selectedModel,
+          prompt: "Ready.",
+          stream: false,
+          keep_alive: "30m",
+          options: { num_predict: 1, num_ctx: 128, temperature: 0 }
+        })
+      });
+      if (!warmupResponse.ok) {
+        throw new Error(`Ollama warm-up returned ${warmupResponse.status}`);
+      }
+      const warmupData = await warmupResponse.json();
+      if (warmupData.error) throw new Error(warmupData.error);
       return true;
     } catch (error) {
-      console.warn("Ollama service unreachable:", error);
+      selectedModel = undefined;
+      console.warn("Ollama service or model unavailable:", error);
       return false;
     }
   }
@@ -1238,6 +1287,10 @@ function initInstallation() {
 
   function poemWordsFrom(text) {
     return text.trim().split(/\s+/).filter(Boolean);
+  }
+
+  function poemLineIndent(line) {
+    return (line.match(/^ */)?.[0].length ?? 0);
   }
 
   function fallbackPoemForParticipant(participant) {
@@ -1389,8 +1442,12 @@ function initInstallation() {
     const emotion = participant.poemEmotion ?? participant.emotion;
     const poem = poems[emotion] ?? poems.NEUTRAL;
     return {
-      opening: poem.opening.join("\n"),
-      continuation: poem.continuation.join("\n"),
+      opening: [...poem.opening, "The moment waits for your next gesture."].join("\n"),
+      continuation: [
+        ...poem.continuation,
+        "The next detail arrives quietly,",
+        "and you meet it without hurry."
+      ].join("\n"),
       family: EMOTION_FAMILY_POOLS[emotion]?.[0] ?? "Roboto Flex"
     };
   }
@@ -1412,7 +1469,11 @@ function initInstallation() {
       NEUTRAL: ["The quiet travels with you a little way,", "then opens onto something not yet named."]
     };
     const emotion = participant.poemEmotion ?? participant.emotion;
-    return continuations[emotion] ?? continuations.NEUTRAL;
+    return [
+      ...(continuations[emotion] ?? continuations.NEUTRAL),
+      "The next detail arrives quietly,",
+      "and you meet it without hurry."
+    ];
   }
 
   const REFERENCE_CRAFT_NOTES = {
@@ -1484,24 +1545,25 @@ function initInstallation() {
   }
 
   function poemLinesFromResponse(rawResponse, half) {
-    const isOpening = half === "opening";
-    const minLineCount = isOpening ? 3 : 2;
-    const maxLineCount = 3;
+    const minLineCount = 4;
+    const maxLineCount = 4;
     const text = rawResponse
       .replace(/^```(?:\w+)?\s*/i, "")
       .replace(/\s*```$/, "")
-      .trim();
+      .trimEnd();
     let lines = text.split(/\r?\n/)
-      .map((line) => line.replace(/^(?:[-*]\s+|(?:line\s*)?\d+[.):]\s+)/i, "").trim())
-      .filter((line) => line && !/^(?:opening|continuation|poem|first half|second half)\s*:?\s*$/i.test(line));
+      .map((line) => {
+        const leadingSpaces = Math.min(line.match(/^ */)?.[0].length ?? 0, 6);
+        const content = line.slice(leadingSpaces)
+          .replace(/^(?:[-*]\s+|(?:line\s*)?\d+[.):]\s+)/i, "")
+          .trim();
+        return `${" ".repeat(leadingSpaces)}${content}`;
+      })
+      .filter((line) => line.trim() && !/^(?:opening|continuation|poem|first half|second half)\s*:?\s*$/i.test(line.trim()));
 
     if (lines.length === 1) {
       const sentences = lines[0].split(/(?<=[.!?])\s+/).filter(Boolean);
       if (sentences.length > 1) lines = sentences;
-    }
-
-    if (lines.length > maxLineCount) {
-      lines = [...lines.slice(0, maxLineCount - 1), lines.slice(maxLineCount - 1).join(" ")];
     }
 
     if (lines.length < minLineCount || lines.length > maxLineCount ||
@@ -1510,7 +1572,7 @@ function initInstallation() {
           line.length > 140 ||
           poemWordsFrom(line).length > MAX_POEM_WORDS_PER_LINE
         )) {
-      throw new Error(`Poem ${half} did not contain ${isOpening ? "three" : "two or three"} concise lines`);
+      throw new Error(`Poem ${half} did not contain exactly four concise lines`);
     }
     return lines;
   }
@@ -1521,20 +1583,28 @@ function initInstallation() {
     const poemEmotionIntensity = participant.poemEmotionIntensity ?? participant.intensity;
     const prompt = [
       isOpening
-        ? "Write exactly three original opening lines for the person in front of the camera."
-        : "Continue the same poem with exactly two or three entirely new lines.",
+        ? "Write exactly four original opening lines for the person in front of the camera."
+        : "Continue the same poem with exactly four entirely new lines.",
+      "Be daring and confident. Write as if you truly see the person: embody the emotion they are currently expressing, and make a sharp, human observation about what that emotion feels like in this moment.",
+      "Do not default to landscapes, weather, or generic nature. Prefer the person's posture, gaze, breath, hands, room, objects, gestures, or an intimate action that reveals the emotion.",
       isOpening
-        ? "Make line one establish a vivid, concrete scene; let line two complicate or deepen it; let line three leave a clear image, action, or question for the continuation."
+        ? "Make line one establish a vivid, concrete scene; let line two complicate or deepen it; let line three add a turn; let line four leave a clear image, action, or question for the continuation."
         : `Continue from the exact moment after this opening: ${JSON.stringify(opening)}.`,
       isOpening
         ? "Leave a live thread that can be developed and resolved, not a finished conclusion; seed an image or word that could return changed."
-        : "Treat the three opening lines as already printed. Let one key word or brief image echo as a refrain if it helps, then change its meaning. Do not repeat a whole line or paraphrase its actions; advance the scene with a new detail or consequence and a surprising, concrete emotional turn.",
+        : "Treat the four opening lines as already printed. Let one key word or brief image echo as a refrain if it helps, then change its meaning. Do not repeat a whole line or paraphrase its actions; advance the scene with a new detail or consequence and a surprising, concrete emotional turn.",
       "Take formal risks when they feel earned: use incantatory repetition, anaphora, or a recurring visual symbol; let an image gather meaning instead of explaining it.",
       "Give the whole poem a distinct human observation and a quiet surprise. Prefer precise sensory detail, particular objects, and meaningful actions over generic inspiration or abstract moralizing.",
+      "Make every line break meaningful in both halves. Keep each line as a complete poetic unit; do not split a phrase awkwardly or use a break only to fill the line count.",
+      "Play deliberately with line architecture. Use zero leading spaces for a regular centered line. Use 1 to 6 leading spaces for a deliberate left indent, and vary the indentation to create tension, breath, or a visual turn.",
+      "Use single-word lines when one word deserves isolated weight; use them sparingly and make the word emotionally decisive.",
+      "Do not make every line the same length or indentation. Let a short or deeply indented line create a pause, a reveal, or a felt shift.",
       `The emotional direction is ${emotionName(poemEmotion).toLowerCase()} at intensity ${poemEmotionIntensity.toFixed(2)}: ${EMOTION_POEM_GUIDANCE[poemEmotion] ?? EMOTION_POEM_GUIDANCE.NEUTRAL}`,
       "Keep every image and the ending congruent with that direction. Before returning, remove obvious opposites (such as mourning imagery in a joyful poem or forced cheer in a sorrowful one). This guidance takes priority over any reference poem's mood.",
-      "Do not copy or imitate any reference poem.",
-      `Return only ${isOpening ? "exactly three" : "two or three"} concise original lines, three to seven words each, with no title or markdown.`,
+      `Reference poems and craft notes: ${JSON.stringify(poemReferenceNotes())}.`,
+      "Choose one reference poem whose moodTags fit the current emotion and make one daring, unobtrusive allusion to its title, author, or central image. Make the reference feel integral to the person's current emotion, as in Pale Fire's recursive, self-aware turn.",
+      "Do not quote, copy, paraphrase, or imitate a reference poem. An allusion must be brief, transformed, and unmistakably original.",
+      "Return only exactly four concise original lines, one to seven words each, with no title or markdown.",
       `Expression observed when this poem began: ${emotionName(poemEmotion).toLowerCase()} (intensity ${poemEmotionIntensity.toFixed(2)}).`,
       `Rolling facial and hand cues: ${JSON.stringify(cueSummary(participant))}.`
     ].join(" ");
@@ -1553,7 +1623,7 @@ function initInstallation() {
           prompt: attemptPrompt,
           stream: false,
           keep_alive: "30m",
-          options: { num_predict: isOpening ? 72 : 88, num_ctx: 1024, temperature: 0.82 }
+          options: { num_predict: isOpening ? 96 : 112, num_ctx: 1024, temperature: 0.82 }
         })
       });
       if (!response.ok) throw new Error(`Ollama returned ${response.status}`);
@@ -1827,6 +1897,12 @@ function initInstallation() {
   function applyTypeStateToWord(element, baseState, participant) {
     if (!baseState) return;
     const state = liveTypeState(baseState, participant, element);
+    const isLightTypeface = state.weight < 360;
+    if (isLightTypeface) {
+      state.width = Math.max(state.width, 55);
+      state.scaleX = Math.max(state.scaleX, 0.86);
+      state.stroke = Math.max(state.stroke, 0.35);
+    }
     const family = typefaceStacks[element.dataset.fixedFontFamily || state.family] || typefaceStacks["Roboto Flex"];
     const isEnergetic = ["HAPPY", "VERY_HAPPY", "SURPRISED"].includes(participant?.emotion);
 
@@ -2033,7 +2109,7 @@ function initInstallation() {
     );
   }
 
-  function findNonOverlappingSlot(participant, reservedWidth, reservedHeight) {
+  function findNonOverlappingSlot(participant, reservedWidth, reservedHeight, actualWidth) {
     const leftMargin = poemLeftMargin();
     const rightLimit = window.innerWidth - leftMargin;
     const wordGap = poemWordGap();
@@ -2053,16 +2129,48 @@ function initInstallation() {
       right: candidateX + reservedWidth,
       bottom: candidateY + reservedHeight
     });
-    cursor.x = candidateX + reservedWidth + wordGap;
+    const cursorGap = participant.lineJustificationGap ?? wordGap;
+    cursor.x = candidateX + actualWidth + cursorGap;
     cursor.y = candidateY;
     cursor.lineHeight = participant.poemLineHeight;
     return { x: candidateX, y: candidateY };
   }
 
   function preparePoemLine(participant, index) {
-    if (!participant.poemLineStarts.has(index)) return;
-    participant.lineCursor.x = poemLeftMargin();
-    participant.lineCursor.y += participant.poemLineHeight;
+    if (!participant.poemLineIndents.has(index)) return;
+    const indent = participant.poemLineIndents.get(index) ?? 0;
+    if (indent === 0) {
+      const lineScale = participant.poemLineScales.get(index) ?? 1;
+      const nextLineStart = [...participant.poemLineScales.keys()]
+        .find((start) => start > index) ?? participant.poemWords.length;
+      const words = participant.poemWords.slice(index, nextLineStart);
+      const leftMargin = poemLeftMargin();
+      const rightLimit = window.innerWidth - leftMargin;
+      const textWidth = poemLineTextWidth(words, participant, lineScale);
+      if (words.length > 1) {
+        participant.lineCursor.x = leftMargin;
+        participant.lineJustificationGap = Math.max(
+          poemWordGap(),
+          (rightLimit - leftMargin - textWidth) / (words.length - 1)
+        );
+      } else {
+        const centeredX = (window.innerWidth - textWidth) / 2;
+        participant.lineCursor.x = clamp(centeredX, leftMargin, rightLimit - textWidth);
+        participant.lineJustificationGap = undefined;
+      }
+    } else {
+      const leftMargin = poemLeftMargin();
+      const rightLimit = window.innerWidth - leftMargin;
+      participant.lineCursor.x = clamp(
+        leftMargin + indent * 28,
+        leftMargin,
+        rightLimit
+      );
+      participant.lineJustificationGap = undefined;
+    }
+    if (participant.poemLineStarts.has(index)) {
+      participant.lineCursor.y += participant.poemLineHeight;
+    }
   }
 
   function preparePoemWord(participant, index, isOpeningHalf = false) {
@@ -2119,7 +2227,7 @@ function initInstallation() {
     const reservedWidth = Math.ceil(rawWidth * 1.2 + POEM_WORD_PADDING);
     const reservedHeight = Math.ceil(Math.max(rawHeight, maximumWordHeight) + POEM_WORD_PADDING);
 
-    const slot = findNonOverlappingSlot(participant, reservedWidth, reservedHeight);
+    const slot = findNonOverlappingSlot(participant, reservedWidth, reservedHeight, rawWidth);
     element.style.left = `${Math.round(slot.x)}px`;
     element.style.top = `${Math.round(slot.y)}px`;
     item.baseX = slot.x;
@@ -2238,14 +2346,16 @@ function initInstallation() {
     const openingWords = [];
     participant.poemLineStarts.clear();
     participant.poemLineScales.clear();
+    participant.poemLineIndents.clear();
     participant.currentTypeState.family = fallbackPoem.family;
     for (const [lineIndex, words] of openingWordLines.entries()) {
       const lineStart = openingWords.length;
       if (lineIndex > 0) participant.poemLineStarts.add(lineStart);
       participant.poemLineScales.set(
         lineStart,
-        poemLineFontScale(words, participant, true)
+        poemLineFontScale(words, participant, true, poemLineIndent(openingLines[lineIndex]))
       );
+      participant.poemLineIndents.set(lineStart, poemLineIndent(openingLines[lineIndex]));
       openingWords.push(...words);
     }
     participant.openingWordCount = openingWords.length;
@@ -2274,7 +2384,7 @@ function initInstallation() {
     }
 
     if (participant.generationId !== sessionId) return;
-    if (continuationLines.length < 2 || continuationLines.length > 3) {
+    if (continuationLines.length !== 4) {
       continuationLines = fallbackContinuationForParticipant(participant);
     }
     const metrics = poemLayoutMetrics();
@@ -2298,8 +2408,9 @@ function initInstallation() {
       if (lineIndex > 0) participant.poemLineStarts.add(nextWordIndex);
       participant.poemLineScales.set(
         nextWordIndex,
-        poemLineFontScale(words, participant, false)
+        poemLineFontScale(words, participant, false, poemLineIndent(continuationLines[lineIndex]))
       );
+      participant.poemLineIndents.set(nextWordIndex, poemLineIndent(continuationLines[lineIndex]));
       participant.poemWords.push(...words);
       nextWordIndex += words.length;
     }
@@ -2318,6 +2429,7 @@ function initInstallation() {
     participant.poemWordCount = 0;
     participant.poemLineStarts = new Set();
     participant.poemLineScales.clear();
+    participant.poemLineIndents.clear();
     participant.openingWordCount = 0;
     participant.secondHalfStarted = false;
     participant.poemEmotion = participant.emotion;
@@ -2380,6 +2492,8 @@ function initInstallation() {
       hold.gesture = null;
       hold.startTime = 0;
       hold.lastSeenTime = 0;
+      hold.pinchFrames = 0;
+      hold.releaseFrames = 0;
       hold.triggered = false;
       hold.isPinching = false;
       hold.lastReleaseTime = 0;
