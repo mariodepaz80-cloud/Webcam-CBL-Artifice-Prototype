@@ -36,14 +36,12 @@
       <section id="opening-overlay" class="opening-overlay" aria-label="Poem opening">
         <div class="opening-card">
           <div id="opening-start-state">
-            <img class="opening-logo" src="/typomo-logo.jpg" alt=".typomo" />
-            <p class="opening-eyebrow">.typomo · FIRST IMPRESSION</p>
-            <h2>Let the poem meet you.</h2>
-            <p class="opening-copy">Step into the frame, then begin when you are ready.</p>
+            <img class="opening-logo" src="./src/assets/typomologo_transparent.png" alt=".typomo" />
+            <h2>A local, responsive<br />typographic poem shaped<br />by presence and gesture.</h2>
             <button id="opening-start-button" class="primary-button" type="button" disabled>Click to start</button>
             <p id="opening-status" class="opening-status" role="status">Preparing face and hand tracking…</p>
           </div>
-          <p class="opening-privacy">Poem generation uses locally tracked expression and never sends camera images to Ollama.</p>
+          <p class="opening-privacy">Camera images stay on your device; expression data shapes the poem.</p>
         </div>
       </section>
 
@@ -53,6 +51,7 @@
           <canvas id="poem-qr" width="220" height="220"></canvas>
           <p id="qr-status" class="opening-status" role="status" hidden></p>
           <p id="finale-font-note" class="finale-caption">Take your poem and typography with you.</p>
+          <button id="finale-restart-button" class="primary-button" type="button">Restart</button>
         </div>
       </section>
 
@@ -79,7 +78,7 @@
       <!-- Minimal identity. -->
       <header class="hud-top">
         <div class="brand-logo">
-          <img src="/typomo-logo.jpg" alt=".typomo" />
+          <img src="./src/assets/typomologo_transparent.png" alt=".typomo" />
         </div>
       </header>
     </main>

@@ -32,6 +32,7 @@ function initInstallation() {
   const openingStartButton = document.getElementById("opening-start-button");
   const openingStatus = document.getElementById("opening-status");
   const finaleOverlay = document.getElementById("finale-overlay");
+  const finaleRestartButton = document.getElementById("finale-restart-button");
   const poemQrCanvas = document.getElementById("poem-qr");
   const qrStatus = document.getElementById("qr-status");
   const finaleFontNote = document.getElementById("finale-font-note");
@@ -315,6 +316,7 @@ function initInstallation() {
       poemEmotion: undefined,
       poemEmotionIntensity: 0,
       wordItems: [],
+      pendingWord: undefined,
       placedBoxes: [],
       lineCursor: makeInitialLineCursor(metrics.lineHeight),
       poemLineHeight: metrics.lineHeight,
@@ -385,26 +387,30 @@ function initInstallation() {
     if (cvFocusBox) cvFocusBox.hidden = true;
   }
 
-  function updateCvFocusBox(participant, targetItems, labelText, durationMs = 0) {
+  function cvFocusLabelText(participant, item) {
+    const typeState = liveTypeState(item.typeState, participant, item.element);
+    const family = item.element.dataset.fixedFontFamily || typeState.family;
+    return `${emotionName(participant.emotion)} · ${family} · WEIGHT ${Math.round(typeState.weight)}`;
+  }
+
+  function updateCvFocusBox(participant, item, durationMs = 0) {
     if (!cvFocusBox || !cvFocusLabel || stage.classList.contains("is-finished")) return;
     if (participant?.cvFocusTimer) {
       clearTimeout(participant.cvFocusTimer);
       participant.cvFocusTimer = undefined;
     }
 
-    const items = targetItems.filter((item) => item?.element?.isConnected);
-    if (!items.length) {
+    if (!item?.element?.isConnected) {
       clearCvFocusBox();
       return;
     }
 
     cvFocusTarget = {
       participant,
-      items,
-      label: labelText,
+      item,
       expiresAt: durationMs > 0 ? performance.now() + durationMs : 0
     };
-    cvFocusLabel.textContent = labelText;
+    cvFocusLabel.textContent = cvFocusLabelText(participant, item);
     cvFocusBox.hidden = false;
     syncCvFocusBoxPosition();
   }
@@ -419,32 +425,35 @@ function initInstallation() {
       return;
     }
 
-    const rects = cvFocusTarget.items
-      .filter((item) => item.element.isConnected)
-      .map((item) => item.element.getBoundingClientRect())
-      .filter((rect) => rect.width > 0 && rect.height > 0);
-    if (!rects.length || !document.querySelector(".typed-word")) {
+    const focusItem = cvFocusTarget.item;
+    if (!focusItem.element.isConnected) {
       clearCvFocusBox();
       return;
     }
+    const rect = focusItem.element.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) {
+      clearCvFocusBox();
+      return;
+    }
+    cvFocusLabel.textContent = cvFocusLabelText(cvFocusTarget.participant, focusItem);
 
     const viewportWidth = document.documentElement.clientWidth || window.innerWidth;
     const viewportHeight = document.documentElement.clientHeight || window.innerHeight;
     const left = Math.max(0, Math.min(
       viewportWidth,
-      Math.min(...rects.map((rect) => rect.left)) - 8
+      rect.left - 8
     ));
     const top = Math.max(0, Math.min(
       viewportHeight,
-      Math.min(...rects.map((rect) => rect.top)) - 6
+      rect.top - 6
     ));
     const right = Math.max(0, Math.min(
       viewportWidth,
-      Math.max(...rects.map((rect) => rect.right)) + 8
+      rect.right + 8
     ));
     const bottom = Math.max(0, Math.min(
       viewportHeight,
-      Math.max(...rects.map((rect) => rect.bottom)) + 6
+      rect.bottom + 6
     ));
     cvFocusBox.style.left = `${left}px`;
     cvFocusBox.style.top = `${top}px`;
@@ -1022,6 +1031,11 @@ function initInstallation() {
       if (p.timer) clearTimeout(p.timer);
       if (p.cvFocusTimer) clearTimeout(p.cvFocusTimer);
       p.cvFocusTimer = undefined;
+      if (p.pendingWord) {
+        p.pendingWord.item.element.remove();
+        p.wordItems[p.pendingWord.index] = undefined;
+        p.pendingWord = undefined;
+      }
       p.controller?.abort();
       p.refinementController?.abort();
       p.generationId += 1;
@@ -1064,6 +1078,7 @@ function initInstallation() {
     participant.poemEmotion = undefined;
     participant.poemEmotionIntensity = 0;
     participant.wordItems = [];
+    participant.pendingWord = undefined;
     participant.placedBoxes = [];
     participant.wordGrab = undefined;
     participant.poemWords = [];
@@ -1889,7 +1904,8 @@ function initInstallation() {
 
   function collectWordItems() {
     const items = participants.flatMap((participant) =>
-      participant.wordItems.filter((item) => item?.element?.isConnected && item.typeState)
+      participant.wordItems.slice(0, participant.wordCount)
+        .filter((item) => item?.element?.isConnected && item.typeState)
     );
     for (const keepsake of keepsakes) {
       items.push(...(keepsake.wordItems ?? []).filter((item) =>
@@ -1943,10 +1959,6 @@ function initInstallation() {
       item.element.classList.add("is-merged");
     }
 
-    const owner = participants.find((participant) =>
-      participant.wordItems.includes(first) || participant.wordItems.includes(second)
-    );
-    updateCvFocusBox(owner, [first, second], "SYNTH · MERGE", 1200);
     return true;
   }
 
@@ -2010,14 +2022,6 @@ function initInstallation() {
     if (familyChanged) state.family = refinement.family;
 
     participant.refinementStep += 1;
-    const focusedItem = participant.wordItems[participant.wordCount - 1];
-    if (focusedItem) {
-      updateCvFocusBox(
-        participant,
-        [focusedItem],
-        `SCULPT · ${state.family.toUpperCase()} · W${Math.round(state.weight)}`
-      );
-    }
   }
 
   function boxesIntersect(a, b, margin = 26) {
@@ -2061,7 +2065,7 @@ function initInstallation() {
     participant.lineCursor.y += participant.poemLineHeight;
   }
 
-  function revealPoemWord(participant, index, isOpeningHalf = false) {
+  function preparePoemWord(participant, index, isOpeningHalf = false) {
     const element = document.createElement("span");
     element.className = `typed-word${isOpeningHalf ? " is-opening-word" : ""}`;
     element.textContent = participant.poemWords[index];
@@ -2096,6 +2100,7 @@ function initInstallation() {
 
     preparePoemLine(participant, index);
     element.style.visibility = "hidden";
+    element.style.animationPlayState = "paused";
     element.style.left = "0px";
     element.style.top = "0px";
     participant.contentElement.appendChild(element);
@@ -2117,17 +2122,19 @@ function initInstallation() {
     const slot = findNonOverlappingSlot(participant, reservedWidth, reservedHeight);
     element.style.left = `${Math.round(slot.x)}px`;
     element.style.top = `${Math.round(slot.y)}px`;
-    element.style.visibility = "visible";
     item.baseX = slot.x;
     item.baseY = slot.y;
     item.baseWidth = rawWidth;
     stylePoemWord(item, participant, lineCentersForParticipant(participant));
 
+    return item;
+  }
+
+  function revealPoemWord(participant, index, isOpeningHalf = false) {
+    const item = preparePoemWord(participant, index, isOpeningHalf);
+    item.element.style.animationPlayState = "running";
+    item.element.style.visibility = "visible";
     participant.wordCount = index + 1;
-    const focusLabel = isOpeningHalf
-      ? `SEED · TOK ${String(index + 1).padStart(2, "0")}`
-      : `SCULPT · ${typeState.family.toUpperCase()} · W${Math.round(typeState.weight)}`;
-    updateCvFocusBox(participant, [item], focusLabel);
   }
 
   function scheduleNextWord(participant, sessionId, immediate = false) {
@@ -2160,27 +2167,33 @@ function initInstallation() {
     const delay = immediate ? 0 : intervalMin + Math.random() * (intervalMax - intervalMin);
     if (participant.cvFocusTimer) clearTimeout(participant.cvFocusTimer);
     participant.cvFocusTimer = undefined;
-    if (delay > 0 && participant.wordCount > 0) {
+    const anticipationMs = 550;
+    if (delay > anticipationMs) {
       participant.cvFocusTimer = setTimeout(() => {
         participant.cvFocusTimer = undefined;
-        if (participant.generationId !== sessionId || !participant.writing || isSessionFinished) return;
-        const motifItems = participant.wordItems.filter(Boolean).slice(-3);
-        const motif = motifItems.map((item) => item.element.textContent).join(" ");
-        if (motif) {
-          updateCvFocusBox(
-            participant,
-            motifItems,
-            `ATTN · "${motif}" · ${emotionName(participant.emotion)}`
-          );
-        }
-      }, Math.round(delay * 0.55));
+        if (participant.generationId !== sessionId || !participant.writing || isSessionFinished ||
+            participant.pendingWord || participant.wordCount >= participant.poemWordCount) return;
+        const index = participant.wordCount;
+        const item = preparePoemWord(participant, index, false);
+        participant.pendingWord = { index, item };
+        updateCvFocusBox(participant, item, anticipationMs);
+      }, delay - anticipationMs);
     }
     participant.timer = setTimeout(async () => {
       if (participant.generationId !== sessionId || !participant.writing) return;
       if (participant.cvFocusTimer) clearTimeout(participant.cvFocusTimer);
       participant.cvFocusTimer = undefined;
+      clearCvFocusBox();
       void refineTypography(participant, sessionId);
-      revealPoemWord(participant, participant.wordCount, false);
+      const index = participant.wordCount;
+      if (participant.pendingWord?.index === index) {
+        participant.pendingWord.item.element.style.animationPlayState = "running";
+        participant.pendingWord.item.element.style.visibility = "visible";
+        participant.wordCount = index + 1;
+        participant.pendingWord = undefined;
+      } else {
+        revealPoemWord(participant, index, false);
+      }
       scheduleNextWord(participant, sessionId);
     }, delay);
   }
@@ -2577,11 +2590,6 @@ function initInstallation() {
 
         if (wordOwner?.wordGrab) {
           const grab = wordOwner.wordGrab;
-          updateCvFocusBox(
-            wordOwner,
-            [grab.item],
-            `PROBE · "${grab.element.textContent}" · ${Math.round(grab.item.typeState.weight)}WGHT`
-          );
           const x = activePoint.x * window.innerWidth;
           const y = activePoint.y * window.innerHeight;
           const deltaX = x - grab.lastX;
@@ -2906,6 +2914,7 @@ function initInstallation() {
   });
 
   if (openingStartButton) openingStartButton.addEventListener("click", startWritingAll);
+  if (finaleRestartButton) finaleRestartButton.addEventListener("click", restartInteraction);
 
   const logoImage = document.querySelector(".brand-logo img");
   if (logoImage) {
