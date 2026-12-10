@@ -7,7 +7,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=Archivo:ital,wght@0,400;0,700;1,400&family=Bodoni+Moda:ital,wght@0,400;0,700;1,400&family=Bungee&family=Cinzel:wght@400;700&family=Climate+Crisis&family=Cormorant+Garamond:ital,wght@0,400;0,700;1,400&family=DM+Serif+Display&family=Fraunces:ital,wght@0,400;0,700;1,400&family=Henny+Penny&family=IBM+Plex+Mono:ital,wght@0,400;0,700;1,400&family=IM+Fell+English:ital@0;1&family=JetBrains+Mono:ital,wght@0,400;0,700;1,400&family=Kablammo&family=Playfair+Display:ital,wght@0,400;0,700;1,400&family=Recursive:ital,wght@0,400;0,700;1,400&family=Roboto+Flex:wght@400;700&family=Rubik+Glitch&family=Space+Grotesk:wght@400;700&family=Syne:wght@400;700&family=UnifrakturCook:wght@700&display=swap"
+      href="https://fonts.googleapis.com/css2?family=Archivo:ital,wght@0,400;0,700;1,400&family=Bodoni+Moda:ital,opsz,wght@0,6..96,100..900;1,6..96,100..900&family=Bungee&family=Cinzel:wght@400;700&family=Climate+Crisis&family=Cormorant+Garamond:ital,wght@0,400;0,700;1,400&family=DM+Serif+Display&family=Fraunces:ital,opsz,SOFT,WONK,wght@0,9..144,0..100,0..1,100..900;1,9..144,0..100,0..1,100..900&family=Henny+Penny&family=IBM+Plex+Mono:ital,wght@0,400;0,700;1,400&family=IM+Fell+English:ital@0;1&family=JetBrains+Mono:ital,wght@0,400;0,700;1,400&family=Kablammo&family=Playfair+Display:ital,wght@0,400;0,700;1,400&family=Recursive:ital,CASL,MONO,slnt,wght@0,0..1,0..1,-15..0,300..900;1,0..1,0..1,-15..0,300..900&family=Roboto+Flex:opsz,slnt,wdth,wght@8..144,-10..0,25..151,100..1000&family=Rubik+Glitch&family=Space+Grotesk:wght@300..700&family=Syne:wght@400;700&family=UnifrakturCook:wght@700&display=swap"
       rel="stylesheet"
     />
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
@@ -54,7 +54,12 @@
         display: flex;
         flex-wrap: wrap;
         justify-content: center;
+        align-items: baseline;
         gap: 8px 12px;
+      }
+      .line-break {
+        flex-basis: 100%;
+        height: 4px;
       }
       .actions {
         display: flex;
@@ -92,7 +97,10 @@
       <div id="poem-preview" class="poem-preview"></div>
       <div class="actions">
         <button id="download-pdf" class="primary" type="button">Download Poem (PDF)</button>
-        <a id="download-font" class="btn secondary" hidden target="_blank" rel="noopener">Download Font</a>
+        <a id="download-font" class="btn secondary" hidden target="_blank" rel="noopener">Download Font (only if the whole poem has the same font)</a>
+        <p id="font-condition-note" style="margin: 2px 0 0; font-size: 0.78rem; color: #b6b6b6;">
+          Font download available only if the whole poem has the same font.
+        </p>
       </div>
     </main>
 
@@ -101,54 +109,220 @@
       let payload = { words: [], font: null };
       try {
         if (hash) {
-          payload = JSON.parse(decodeURIComponent(escape(atob(hash))));
+          const binary = atob(hash);
+          const bytes = new Uint8Array(binary.length);
+          for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+          payload = JSON.parse(new TextDecoder().decode(bytes));
         }
       } catch (e) {
         console.error("Invalid poem hash:", e);
       }
 
+      const defaultFont = payload.font || "Roboto Flex";
+      const normalizedWords = (payload.words || []).map((item) => ({
+        text: item.t ?? item.w ?? "",
+        nl: Boolean(item.nl),
+        font: item.f || defaultFont,
+        weight: item.wt ?? 420,
+        slant: item.sl ?? 0,
+        width: item.wd ?? 100,
+        tracking: item.tr ?? 0,
+        size: item.sz ?? 36,
+        scaleX: item.sx ?? 1,
+        scaleY: item.sy ?? 1,
+        skew: item.sk ?? 0,
+        rotation: item.rt ?? 0,
+        stroke: item.st ?? 0
+      })).filter((w) => w.text);
+
       const preview = document.getElementById("poem-preview");
-      for (const item of payload.words || []) {
+      for (const item of normalizedWords) {
+        if (item.nl) {
+          const br = document.createElement("span");
+          br.className = "line-break";
+          preview.appendChild(br);
+        }
         const span = document.createElement("span");
-        span.textContent = item.w;
-        span.style.fontFamily = `'${item.f}', sans-serif`;
-        span.style.fontWeight = item.wt || 400;
-        span.style.fontStyle = (item.sl || 0) < -2 ? "italic" : "normal";
-        span.style.fontSize = `${Math.min(34, Math.max(18, Math.round((item.sz || 28) * 0.75)))}px`;
+        span.textContent = item.text;
+        span.style.fontFamily = `'${item.font}', sans-serif`;
+        span.style.fontWeight = item.weight;
+        span.style.fontStyle = item.slant < -3 ? "italic" : "normal";
+        span.style.fontStretch = `${item.width}%`;
+        span.style.letterSpacing = `${item.tracking}em`;
+        span.style.fontSize = `${Math.min(34, Math.max(18, Math.round(item.size * 0.72)))}px`;
+        if (item.stroke > 0) {
+          span.style.webkitTextStroke = `${Math.min(2, item.stroke * 0.4)}px #f1f1f1`;
+        }
         preview.appendChild(span);
       }
 
       // Show font download ONLY if all words share the same font
       const fontBtn = document.getElementById("download-font");
+      const fontNote = document.getElementById("font-condition-note");
       if (payload.font) {
         const slug = payload.font.replace(/\s+/g, "+");
         fontBtn.hidden = false;
-        fontBtn.textContent = `Download Font (${payload.font})`;
+        fontBtn.textContent = `Download Font: ${payload.font} (only if the whole poem has the same font)`;
         fontBtn.href = `https://fonts.google.com/specimen/${slug}`;
+        if (fontNote) fontNote.hidden = true;
       }
 
-      // Direct PDF download using jsPDF
-      document.getElementById("download-pdf").addEventListener("click", () => {
-        const { jsPDF } = window.jspdf;
-        const doc = new jsPDF({ unit: "mm", format: "a4" });
-        doc.setFillColor(23, 23, 23);
-        doc.rect(0, 0, 210, 297, "F");
-        doc.setTextColor(182, 182, 182);
-        doc.setFontSize(10);
-        doc.text(".typomo — A Living Poem", 20, 24);
+      function loadLogoImage(src) {
+        return new Promise((resolve) => {
+          const img = new Image();
+          img.onload = () => resolve(img);
+          img.onerror = () => resolve(null);
+          img.src = src;
+        });
+      }
 
-        doc.setTextColor(241, 241, 241);
-        doc.setFontSize(20);
-        const fullText = (payload.words || []).map((item) => item.w).join(" ");
-        const lines = doc.splitTextToSize(fullText, 170);
-        doc.text(lines, 20, 44);
-
-        if (payload.font) {
-          doc.setFontSize(10);
-          doc.setTextColor(182, 182, 182);
-          doc.text(`Typeface: ${payload.font}`, 20, 275);
+      async function renderPoemPosterCanvas(words, sharedFont) {
+        if (document.fonts && document.fonts.ready) {
+          await document.fonts.ready;
         }
-        doc.save("typomo-poem.pdf");
+        const logoImg = await loadLogoImage("./typomo-logo.jpg");
+
+        // High-res A4 aspect ratio (210mm x 297mm -> 1680 x 2376 px)
+        const W = 1680;
+        const H = 2376;
+        const padX = 140;
+        const maxW = W - padX * 2;
+        const canvas = document.createElement("canvas");
+        canvas.width = W;
+        canvas.height = H;
+        const ctx = canvas.getContext("2d");
+
+        // Editorial dark background matching the installation
+        ctx.fillStyle = "#171717";
+        ctx.fillRect(0, 0, W, H);
+
+        // Subtle outer border
+        ctx.strokeStyle = "rgba(241, 241, 241, 0.16)";
+        ctx.lineWidth = 3;
+        ctx.strokeRect(64, 64, W - 128, H - 128);
+
+        // Top-left logo inside a thin rectangle (replaces typed-out name)
+        if (logoImg && logoImg.naturalWidth > 0) {
+          const logoHeight = 84;
+          const logoWidth = Math.round((logoImg.naturalWidth / logoImg.naturalHeight) * logoHeight);
+          const boxPadX = 18;
+          const boxPadY = 12;
+          const boxX = padX;
+          const boxY = 116;
+
+          ctx.strokeStyle = "rgba(241, 241, 241, 0.75)";
+          ctx.lineWidth = 2;
+          ctx.strokeRect(boxX, boxY, logoWidth + boxPadX * 2, logoHeight + boxPadY * 2);
+          ctx.drawImage(logoImg, boxX + boxPadX, boxY + boxPadY, logoWidth, logoHeight);
+        }
+
+        // Group words into lines honoring explicit line breaks (nl) and wrapping overflow
+        const lines = [];
+        let currentLine = [];
+        let currentLineWidth = 0;
+
+        for (const item of words) {
+          const pxSize = Math.round(item.size * 1.65);
+          const italic = item.slant < -3 ? "italic" : "normal";
+          ctx.font = `${italic} ${Math.round(item.weight)} ${pxSize}px "${item.font}", serif`;
+          const rawW = ctx.measureText(item.text).width;
+          const trackingPx = Math.max(0, item.tracking) * pxSize * Math.max(0, item.text.length - 1);
+          const scaledW = (rawW + trackingPx) * Math.max(0.75, item.scaleX);
+          const gap = Math.round(pxSize * 0.36);
+
+          if ((item.nl && currentLine.length > 0) || (currentLine.length > 0 && currentLineWidth + gap + scaledW > maxW)) {
+            lines.push(currentLine);
+            currentLine = [];
+            currentLineWidth = 0;
+          }
+
+          currentLine.push({ ...item, pxSize, italic, rawW, trackingPx, scaledW, gap });
+          currentLineWidth += (currentLine.length > 1 ? gap : 0) + scaledW;
+        }
+        if (currentLine.length > 0) lines.push(currentLine);
+
+        // Auto-fit vertical scale if poem has many lines
+        const baseLineAdvance = 118;
+        const availableH = H - 520;
+        const totalNeededH = Math.max(1, lines.length) * baseLineAdvance;
+        const fitScale = Math.min(1, availableH / totalNeededH);
+        const lineAdvance = Math.round(baseLineAdvance * fitScale);
+
+        let cursorY = 340;
+        for (const line of lines) {
+          let cursorX = padX;
+          for (const w of line) {
+            const fontSize = Math.max(24, Math.round(w.pxSize * fitScale));
+            const wordW = w.scaledW * fitScale;
+            const gap = Math.round(w.gap * fitScale);
+
+            ctx.save();
+            ctx.font = `${w.italic} ${Math.round(w.weight)} ${fontSize}px "${w.font}", serif`;
+            if ("letterSpacing" in ctx) {
+              ctx.letterSpacing = `${w.tracking}em`;
+            }
+
+            const centerX = cursorX + wordW / 2;
+            const centerY = cursorY;
+            ctx.translate(centerX, centerY);
+            if (w.rotation) ctx.rotate((w.rotation * Math.PI) / 180);
+            if (w.skew) ctx.transform(1, 0, Math.tan((w.skew * Math.PI) / 180), 1, 0, 0);
+            ctx.scale(w.scaleX, w.scaleY);
+
+            ctx.fillStyle = "#f1f1f1";
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+            ctx.fillText(w.text, 0, 0);
+
+            if (w.stroke > 0.2) {
+              ctx.strokeStyle = "#f1f1f1";
+              ctx.lineWidth = Math.max(1, w.stroke * 0.9 * fitScale);
+              ctx.strokeText(w.text, 0, 0);
+            }
+            ctx.restore();
+
+            cursorX += wordW + gap;
+          }
+          cursorY += lineAdvance;
+        }
+
+        // Footer metadata
+        ctx.fillStyle = "#8f8f8f";
+        ctx.font = '400 24px "Space Grotesk", sans-serif';
+        const dateLabel = new Date().toLocaleDateString(undefined, {
+          year: "numeric",
+          month: "short",
+          day: "numeric"
+        });
+        if (sharedFont) {
+          ctx.fillText(`Typeface: ${sharedFont}`, padX, H - 135);
+        }
+        ctx.textAlign = "right";
+        ctx.fillText(dateLabel, W - padX, H - 135);
+
+        return canvas;
+      }
+
+      // Direct PDF download embedding the rendered typographic canvas image
+      document.getElementById("download-pdf").addEventListener("click", async () => {
+        const btn = document.getElementById("download-pdf");
+        const originalText = btn.textContent;
+        btn.disabled = true;
+        btn.textContent = "Rendering typography…";
+
+        try {
+          const posterCanvas = await renderPoemPosterCanvas(normalizedWords, payload.font);
+          const imgData = posterCanvas.toDataURL("image/png");
+          const { jsPDF } = window.jspdf;
+          const doc = new jsPDF({ unit: "mm", format: "a4", orientation: "portrait" });
+          doc.addImage(imgData, "PNG", 0, 0, 210, 297, undefined, "FAST");
+          doc.save("typomo-poem.pdf");
+        } catch (err) {
+          console.error("Failed to generate typographic PDF:", err);
+        } finally {
+          btn.disabled = false;
+          btn.textContent = originalText;
+        }
       });
     </script>
   </body>

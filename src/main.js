@@ -34,6 +34,7 @@ function initInstallation() {
   const finaleOverlay = document.getElementById("finale-overlay");
   const poemQrCanvas = document.getElementById("poem-qr");
   const qrStatus = document.getElementById("qr-status");
+  const finaleFontNote = document.getElementById("finale-font-note");
   const keepsakeLayer = document.getElementById("keepsake-layer");
   const handCursors = [
     document.getElementById("hand-cursor-0"),
@@ -56,7 +57,7 @@ function initInstallation() {
   const poemMeasureContext = document.createElement("canvas").getContext("2d");
 
   const DEFAULT_VIEWER_URL =
-    "https://sites.data-foundry.net/data.id.tue.nl/djI6cFkweENIbjg0ZjEtc1plcXhMek9hVGtjWnl3TFZZdWs3TERRSjJfdzhmdU9pNlpnZnQ3czlpb0g4SUpDNDhuVGxTbVpTUGZuLU44/index.html";
+    "https://fabio-sideris.github.io/typomo-viewer/";
 
   const TYPE_FAMILY_POOL = [
     "Fraunces",
@@ -712,6 +713,7 @@ function initInstallation() {
     if (!items.length || !otherTypeState) return;
     for (const [index, item] of items.entries()) {
       if (!item?.element || !item.typeState) continue;
+      delete item.element.dataset.fixedFontFamily;
       item.typeState = blendTypeStates(item.typeState, otherTypeState, 0.22);
       item.typeState.family = otherTypeState.family ||
         TYPE_FAMILY_POOL[(morphSeed + index) % TYPE_FAMILY_POOL.length];
@@ -871,30 +873,81 @@ function initInstallation() {
     const raw = [];
 
     for (const source of sources) {
-      let prevLineStart = null;
-      for (const item of source.wordItems ?? []) {
-        if (!item?.element) continue;
-        const text = item.element.textContent?.trim();
-        if (!text) continue;
-        const lineStart = item.element.dataset.poemLineStart ?? "0";
-        const newLine = prevLineStart !== null && lineStart !== prevLineStart;
-        prevLineStart = lineStart;
-        const font =
-          item.element.dataset.fixedFontFamily ||
-          item.typeState?.family ||
-          "Roboto Flex";
-        raw.push({ t: text, f: font, nl: newLine });
+      const positioned = (source.wordItems ?? [])
+        .filter((item) => item?.element && item.element.textContent?.trim())
+        .map((item, idx) => {
+          const dragX = Number(item.element.dataset.dragX || 0);
+          const dragY = Number(item.element.dataset.dragY || 0);
+          const rect = item.element.getBoundingClientRect();
+          const visualX = Number.isFinite(item.baseX) ? item.baseX + dragX : rect.left;
+          const visualY = Number.isFinite(item.baseY) ? item.baseY + dragY : rect.top;
+          return { item, idx, visualX, visualY };
+        });
+
+      // Group words on the same horizontal row (within 28px vertically) and sort left-to-right
+      positioned.sort((a, b) => a.visualY - b.visualY || a.visualX - b.visualX);
+      const lines = [];
+      for (const entry of positioned) {
+        const lastLine = lines[lines.length - 1];
+        if (lastLine && Math.abs(entry.visualY - lastLine.avgY) <= 28) {
+          lastLine.items.push(entry);
+          lastLine.avgY =
+            lastLine.items.reduce((sum, w) => sum + w.visualY, 0) / lastLine.items.length;
+        } else {
+          lines.push({ avgY: entry.visualY, items: [entry] });
+        }
       }
+
+      lines.forEach((line) => {
+        line.items.sort((a, b) => a.visualX - b.visualX || a.idx - b.idx);
+        line.items.forEach(({ item }, wordIndex) => {
+          const text = item.element.textContent.trim();
+          const newLine = raw.length > 0 && wordIndex === 0;
+          const owner = source.wordItems ? source : null;
+          const effectiveState = item.typeState
+            ? liveTypeState(item.typeState, owner, item.element)
+            : makeNeutralTypeState();
+          const font =
+            item.element.dataset.fixedFontFamily ||
+            effectiveState.family ||
+            "Roboto Flex";
+          raw.push({
+            t: text,
+            f: font,
+            nl: newLine,
+            wt: Math.round(effectiveState.weight || 420),
+            sl: Number((effectiveState.slant || 0).toFixed(1)),
+            wd: Math.round(effectiveState.width || 100),
+            tr: Number((effectiveState.tracking || 0).toFixed(2)),
+            sz: Math.round(effectiveState.fontSize || 36),
+            sx: Number((effectiveState.scaleX || 1).toFixed(2)),
+            sy: Number((effectiveState.scaleY || 1).toFixed(2)),
+            sk: Number((effectiveState.skew || 0).toFixed(1)),
+            rt: Number((effectiveState.rotation || 0).toFixed(1)),
+            st: Number((effectiveState.stroke || 0).toFixed(1))
+          });
+        });
+      });
     }
 
     const uniqueFonts = new Set(raw.map((entry) => entry.f).filter(Boolean));
     const sharedFont = uniqueFonts.size === 1 ? [...uniqueFonts][0] : null;
 
-    // Omit redundant keys so the QR code stays low-density and fast to scan
+    // Omit default values so the QR code stays low-density and fast to scan
     const compactWords = raw.map((entry) => {
       const item = { t: entry.t };
       if (entry.nl) item.nl = 1;
       if (!sharedFont && entry.f) item.f = entry.f;
+      if (entry.wt !== 420) item.wt = entry.wt;
+      if (entry.sl !== 0) item.sl = entry.sl;
+      if (entry.wd !== 100) item.wd = entry.wd;
+      if (entry.tr !== 0) item.tr = entry.tr;
+      if (entry.sz !== 36) item.sz = entry.sz;
+      if (entry.sx !== 1) item.sx = entry.sx;
+      if (entry.sy !== 1) item.sy = entry.sy;
+      if (entry.sk !== 0) item.sk = entry.sk;
+      if (entry.rt !== 0) item.rt = entry.rt;
+      if (entry.st !== 0) item.st = entry.st;
       return item;
     });
 
@@ -923,7 +976,22 @@ function initInstallation() {
   async function renderPoemQr() {
     if (!poemQrCanvas) return;
     const collected = collectPoemEntries();
-    const { url, sharedFont } = buildViewerUrl(collected);
+    let { url, sharedFont } = buildViewerUrl(collected);
+
+    // If the full styled payload is too long for a QR code, strip optional axes so it always fits
+    if (url.length > 2100) {
+      const slimWords = collected.words.map(({ t, f, nl }) => {
+        const entry = { t };
+        if (nl) entry.nl = 1;
+        if (f) entry.f = f;
+        return entry;
+      });
+      ({ url, sharedFont } = buildViewerUrl({ words: slimWords, sharedFont }));
+    }
+
+    if (finaleFontNote) {
+      finaleFontNote.textContent = "Take your poem and typography with you.";
+    }
 
     try {
       await QRCode.toCanvas(poemQrCanvas, url, {
@@ -931,16 +999,17 @@ function initInstallation() {
         margin: 2,
         errorCorrectionLevel: "L",
         color: {
-          dark: "#000000",
-          light: "#ffffff"
+          dark: "#0f1014",
+          light: "#f5f5f2"
         }
       });
-      if (qrStatus) qrStatus.hidden = true;
-    } catch (error) {
-      console.error("Could not render poem QR code:", error);
       if (qrStatus) {
-        qrStatus.hidden = false;
-        qrStatus.textContent = "Could not generate QR code.";
+        qrStatus.textContent = "Scan with your phone camera to save your poem.";
+      }
+    } catch (error) {
+      console.error("Could not render poem QR code:", error, { urlLength: url.length });
+      if (qrStatus) {
+        qrStatus.textContent = `Could not generate QR code (${error?.message || "unknown error"}).`;
       }
     }
   }
@@ -1862,6 +1931,7 @@ function initInstallation() {
     hybrid.family = TYPE_FAMILY_POOL[familyIndex];
 
     for (const [index, item] of [first, second].entries()) {
+      delete item.element.dataset.fixedFontFamily;
       item.typeState = {
         ...hybrid,
         rotation: clamp(hybrid.rotation + (index === 0 ? -1.6 : 1.6), ...TYPE_STATE_RANGES.rotation)
